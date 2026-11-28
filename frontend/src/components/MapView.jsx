@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, fmtVnd, SPEND_LABEL } from "../api";
-import { tiktokSearchUrl } from "../labels";
+import { openTiktok, tiktokSearchUrl } from "../labels";
 
 let L = null;
 let leafletLoaded = false;
@@ -108,17 +108,18 @@ export default function MapView({ coords, refresh }) {
         const located = places.filter((place) => place.lat != null && place.lon != null);
         located.forEach((place) => {
           const priced = place.spend_per_person != null;
-          if (priced) {
-            lib.marker([place.lat, place.lon]).addTo(map).bindPopup(popupNode(place, true));
-          } else {
-            lib.circleMarker([place.lat, place.lon], {
-              radius: 8,
-              color: "#64748b",
-              fillColor: "#64748b",
-              fillOpacity: 0.8,
-              weight: 2,
-            }).addTo(map).bindPopup(popupNode(place, false));
-          }
+          // Chọn marker = chọn địa chỉ → mở TikTok của quán đó.
+          const marker = priced
+            ? lib.marker([place.lat, place.lon])
+            : lib.circleMarker([place.lat, place.lon], {
+                radius: 8,
+                color: "#64748b",
+                fillColor: "#64748b",
+                fillOpacity: 0.8,
+                weight: 2,
+              });
+          marker.on("click", () => openTiktok(place.name));
+          marker.addTo(map).bindPopup(popupNode(place, priced));
         });
 
         const center = [coords.lat, coords.lon];

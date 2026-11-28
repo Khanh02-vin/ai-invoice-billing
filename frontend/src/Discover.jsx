@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
+import AccountView from "./AccountView";
 import History from "./History";
 import MapView from "./components/MapView";
 import ScanView from "./ScanView";
 import { api, fmtVnd, SPEND_LABEL } from "./api";
-import { CATEGORY_LABELS, categoryLabel, distanceText, tiktokSearchUrl } from "./labels";
+import { CATEGORY_LABELS, categoryLabel, distanceText, openTiktok, tiktokSearchUrl } from "./labels";
 
 // Fallback khi chưa có quyền vị trí: trung tâm TP.HCM.
 const DEFAULT_COORDS = { lat: 10.7769, lon: 106.7009, exact: false };
@@ -271,6 +272,7 @@ export default function Discover({ user, onLogout }) {
   const coords = usePosition();
 
   function pickPlace(place) {
+    openTiktok(place.name);
     setDraft({ ...place, at: Date.now() });
     setView("history");
   }
@@ -297,6 +299,7 @@ export default function Discover({ user, onLogout }) {
     ["map", "Bản đồ"],
     ["history", "Lịch sử"],
     ["scan", "Quét QR"],
+    ["account", "Tài khoản"],
   ];
 
   return (
@@ -351,6 +354,7 @@ export default function Discover({ user, onLogout }) {
             onChanged={() => setRefresh((value) => value + 1)}
           />
         ) : null}
+        {view === "account" ? <AccountView /> : null}
       </main>
     </div>
   );

@@ -34,16 +34,9 @@ pub struct Settings {
     pub jwt_secret: String,
     pub jwt_expiry_days: i64,
     pub open_registration: bool,
-    pub auto_verify_email: bool,
     pub cors_origins: Vec<String>,
     pub database_path: String,
     pub port: u16,
-    // Email transport (SMTP) — như config.py
-    pub smtp_host: String,
-    pub smtp_port: u16,
-    pub smtp_user: String,
-    pub smtp_pass: String,
-    pub email_from: String,
     pub app_url: String,
     // Rate limit policies "<max>:<window>" — như config.py
     pub rate_limit_auth_login: String,
@@ -51,13 +44,12 @@ pub struct Settings {
     pub rate_limit_auth_resend: String,
     // Quên mật khẩu: giới hạn chặt để tránh flooding Gmail (bị drop/spam).
     pub rate_limit_auth_forgot: String,
-    // Google OAuth
-    pub google_oauth_client_id: String,
-    pub google_oauth_client_secret: String,
-    pub google_oauth_redirect_uri: String,
     // Opt-in tường minh: bật /auth/dev-reset-password (đặt lại mật khẩu không
     // cần email). Production KHÔNG bao giờ nên đặt biến này.
     pub dev_password_reset: bool,
+    /// IP của reverse proxy (Caddy). Chỉ khi peer kết nối nằm trong danh sách
+    /// này mới tin X-Forwarded-For / X-Real-IP — chống giả mạo header.
+    pub rate_limit_trusted_proxies: Vec<String>,
     /// "email" (mặc định) = gửi mã qua SMTP; "show" = trả mã trong response để
     /// hiển thị trên màn hình (demo/self-host, không có SMTP uy tín).
     pub reset_code_mode: String,
@@ -74,48 +66,25 @@ impl Settings {
             jwt_secret: env::var("JWT_SECRET").unwrap_or_else(|_| DEFAULT_DEV_SECRET.into()),
             jwt_expiry_days,
             open_registration: bool_env("OPEN_REGISTRATION", false),
-            auto_verify_email: bool_env("AUTO_VERIFY_EMAIL", false),
             cors_origins: list_env("CORS_ORIGINS", &DEFAULT_DEV_ORIGINS),
             database_path: env::var("DATABASE_PATH").unwrap_or_else(|_| "data/spends.db".into()),
             port: env::var("PORT")
                 .ok()
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(8000),
-            smtp_host: env::var("EMAIL_SMTP_HOST").unwrap_or_default(),
-            smtp_port: env::var("EMAIL_SMTP_PORT")
-                .ok()
-                .and_then(|v| v.trim().parse().ok())
-                .unwrap_or(0),
-            smtp_user: env::var("EMAIL_SMTP_USER").unwrap_or_default(),
-            smtp_pass: env::var("EMAIL_SMTP_PASS").unwrap_or_default(),
-            email_from: env::var("EMAIL_FROM").unwrap_or_default(),
             app_url: env::var("APP_URL").unwrap_or_default(),
             rate_limit_auth_login: env::var("RL_AUTH_LOGIN").unwrap_or_else(|_| "5:60".into()),
             rate_limit_auth_register: env::var("RL_AUTH_REGISTER")
                 .unwrap_or_else(|_| "3:60".into()),
             rate_limit_auth_resend: env::var("RL_AUTH_RESEND").unwrap_or_else(|_| "3:300".into()),
             rate_limit_auth_forgot: env::var("RL_AUTH_FORGOT").unwrap_or_else(|_| "3:3600".into()),
-            google_oauth_client_id: env::var("GOOGLE_CLIENT_ID").unwrap_or_default(),
-            google_oauth_client_secret: env::var("GOOGLE_CLIENT_SECRET").unwrap_or_default(),
-            google_oauth_redirect_uri: env::var("GOOGLE_REDIRECT_URI").unwrap_or_default(),
             dev_password_reset: bool_env("ALLOW_DEV_PASSWORD_RESET", false),
+            rate_limit_trusted_proxies: list_env("RATE_LIMIT_TRUSTED_PROXIES", &[]),
             reset_code_mode: env::var("RESET_CODE_MODE")
                 .unwrap_or_else(|_| "email".into())
                 .trim()
                 .to_lowercase(),
         }
-    }
-
-    /// google_oauth_enabled của Python: đủ cả 3 giá trị mới bật.
-    pub fn google_oauth_enabled(&self) -> bool {
-        !self.google_oauth_client_id.is_empty()
-            && !self.google_oauth_client_secret.is_empty()
-            && !self.google_oauth_redirect_uri.is_empty()
-    }
-
-    /// Email transport bật khi SMTP host + port đã cấu hình — như Python.
-    pub fn email_enabled(&self) -> bool {
-        !self.smtp_host.is_empty() && self.smtp_port > 0
     }
 
     /// rate_limit_policy(name) của Python: "5:60" → (5, 60); hỏng → (10, 60).

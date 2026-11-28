@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, compressImage, fmtVnd } from "./api";
+import { api, fmtVnd } from "./api";
+import { bankName } from "./banks";
 import { hasNativeDetector, makeDetector, scanImageFile, scanVideoFrame } from "./qrScan";
-import { loadApps, loadBanks, pickAppForBank, shouldPrefill, transferQrUrl, transferUrl } from "./vietqr";
-
-const PAY_APP_KEY = "vietqr_app";
+import { qrSvg } from "./qrSvg";
+import { buildVietQrPayload } from "./vietqrPayload";
 
 function getPosition() {
   return new Promise((resolve) => {
@@ -16,60 +16,35 @@ function getPosition() {
   });
 }
 
-function usePayInfo(result) {
-  const [banks, setBanks] = useState(null);
-  const [apps, setApps] = useState(null);
-  const [error, setError] = useState("");
-  const bin = result?.bank_bin;
-
-  useEffect(() => {
-    if (!bin || !result?.account) return;
-    let active = true;
-    setError("");
-    Promise.all([loadBanks(), loadApps()])
-      .then(([bankMap, appList]) => {
-        if (!active) return;
-        setBanks(bankMap);
-        setApps(appList);
-      })
-      .catch((err) => { if (active) setError(err.message); });
-    return () => { active = false; };
-  }, [bin, result?.account]);
-
-  return { banks, apps, error };
-}
-
 function PayBlock({ result, fallbackResult, onOpenBank, draftBusy }) {
   const base = result || fallbackResult;
   const [manualAmount, setManualAmount] = useState("");
   const amount = result?.amount ?? (manualAmount ? Number(manualAmount.replace(/\D/g, "")) : 0);
   const effective = amount > 0 ? { ...base, amount } : null;
-  const { banks, apps, error } = usePayInfo(base);
-  const [picked, setPicked] = useState(localStorage.getItem(PAY_APP_KEY) || "");
-  const [linking, setLinking] = useState(false);
+  const bank = bankName(base?.bank_bin);
 
-  const bank = banks?.get(String(base?.bank_bin));
-  // App chuyển tiền của BẠN (liên kết một lần, lưu localStorage) — ưu tiên hơn
-  // app của ngân hàng nhận, vì tiền rời ra từ app mà bạn dùng.
-  const linkedApp = (apps || []).find((a) => a.id === picked);
-  const fallbackApp = pickAppForBank(apps, bank?.code, picked);
-  const payAppId = linkedApp?.id || fallbackApp || "";
-  const payAppName = (apps || []).find((a) => a.id === payAppId)?.name || "";
-  const ready = Boolean(payAppId && bank);
-  const prefill = shouldPrefill(apps, payAppId);
+  let qrSrc = "";
+  if (effective) {
+    try {
+      qrSrc = qrSvg(
+        buildVietQrPayload({
+          bankBin: base.bank_bin,
+          account: effective.account,
+          amount: effective.amount,
+          content: effective.merchant_name || "",
+        })
+      );
+    } catch {
+      qrSrc = "";
+    }
+  }
 
-  async function openBank() {
-    if (!ready || !effective) return;
-    const href = transferUrl({
-      appId: payAppId,
-      amount: effective.amount,
-      content: effective.merchant_name || "Thanh toan",
-      account: effective.account,
-      bankCode: bank.code,
-      returnUrl: window.location.origin,
-    });
-    if (onOpenBank) await onOpenBank(effective);
-    window.open(href, "_blank", "noopener,noreferrer");
+  async function copy(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      /* trình duyệt cũ / không có quyền — người dùng tự chép */
+    }
   }
 
   return (
@@ -92,95 +67,46 @@ function PayBlock({ result, fallbackResult, onOpenBank, draftBusy }) {
           <div className="pay-card">
             <p className="pay-amount">{fmtVnd(effective.amount)}</p>
             <p className="pay-line">
-              Tới {bank?.name || "ngân hàng nhận"} · <strong>{effective.account}</strong>
+              Tới {bank || "ngân hàng nhận"} · <strong>{effective.account}</strong>
             </p>
-            <img
-              className="pay-qr"
-              src={transferQrUrl({
-                bankBin: base.bank_bin,
-                account: effective.account,
-                amount: effective.amount,
-                content: effective.merchant_name || "",
-              })}
-              alt={`Mã VietQR chuyển ${fmtVnd(effective.amount)} tới tài khoản ${effective.account}`}
-              width="240"
-              height="240"
-            />
+            {qrSrc ? (
+              <div
+                className="pay-qr"
+                aria-label={`Mã VietQR chuyển ${fmtVnd(effective.amount)} tới tài khoản ${effective.account}`}
+                role="img"
+                dangerouslySetInnerHTML={{ __html: qrSrc }}
+              />
+            ) : null}
           </div>
 
           <details className="pay-more" open>
-            <summary>
-              {prefill
-                ? "Mở app ngân hàng (số tiền và tài khoản đã điền sẵn)"
-                : "Mở app ngân hàng của ngân hàng nhận"}
-            </summary>
-            {error ? (
-              <p className="pay-line">
-                Không tải được danh sách ngân hàng. Bạn tự chuyển tới số tài khoản{" "}
-                <strong>{effective.account}</strong>.
-              </p>
-            ) : (
-              <>
-                <div className="pay-line">
-                  {linkedApp
-                    ? `✅ Đã liên kết app chuyển tiền: ${linkedApp.name}`
-                    : "Chưa liên kết app ngân hàng để chuyển tiền"}
-                  <button
-                    type="button"
-                    className="link-button"
-                    onClick={() => setLinking(!linking)}
-                  >
-                    {linking ? "Ẩn" : "🔗 Liên kết app của tôi"}
-                  </button>
-                </div>
-                {linking && (
-                  <label className="pay-line" htmlFor="pay-app">
-                    Chọn app BẠN dùng để chuyển (tiền rời từ app này)
-                    <select
-                      id="pay-app"
-                      value={picked}
-                      onChange={(event) => {
-                        setPicked(event.target.value);
-                        localStorage.setItem(PAY_APP_KEY, event.target.value);
-                      }}
-                      disabled={!apps?.length}
-                    >
-                      <option value="">— Chọn app —</option>
-                      {(apps || []).map((app) => (
-                        <option key={app.id} value={app.id}>
-                          {app.name}
-                          {app.id === bank?.code ? " — ngân hàng nhận" : ""}
-                          {app.autofill ? " · điền sẵn số tiền" : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-                {ready ? (
-                  <button type="button" className="btn-primary pay-open" onClick={openBank} disabled={draftBusy}>
-                    {draftBusy
-                      ? "Đang lưu giao dịch tạm…"
-                      : `${prefill ? "Mở app, điền sẵn" : "Mở app"} và chuyển ${fmtVnd(effective.amount)}`}
-                  </button>
-                ) : (
-                  <p className="pay-line">
-                    {bank ? "Chọn app ngân hàng ở trên." : `Ngân hàng nhận chưa có trong danh sách — số tài khoản ${effective.account}.`}
-                  </p>
-                )}
-                {ready && !prefill ? (
-                  <p className="pay-line">
-                    {`${bank?.name || "Ngân hàng này"} không tự điền được số tiền — app chỉ mở ra, bạn nhập ${fmtVnd(effective.amount)} trong app.`}
-                  </p>
-                ) : null}
-                <p className="pay-line">
-                  Mở app ngân hàng sẽ tạo giao dịch tạm. Sau khi chuyển, quay lại bấm "Đã chuyển" để ghim lên bản đồ chi tiêu.
-                </p>
-              </>
-            )}
+            <summary>Quét mã bằng app ngân hàng, hoặc chép số tài khoản</summary>
+            <div className="pay-line">
+              <button type="button" className="link-button" onClick={() => copy(effective.account)}>
+                📋 Chép số tài khoản {effective.account}
+              </button>
+            </div>
+            <p className="pay-line">
+              Mã QR tạo ngay trên máy, có sẵn số tiền — mở app ngân hàng và quét là
+              chuyển đúng người, đúng số tiền.
+            </p>
+            {onOpenBank ? (
+              <button
+                type="button"
+                className="btn-primary pay-open"
+                onClick={() => onOpenBank(effective)}
+                disabled={draftBusy}
+              >
+                {draftBusy ? "Đang lưu giao dịch tạm…" : "Đã mở app — lưu giao dịch tạm"}
+              </button>
+            ) : null}
+            <p className="pay-line">
+              Sau khi chuyển, quay lại bấm "Đã chuyển" để ghim lên bản đồ chi tiêu.
+            </p>
           </details>
         </>
       ) : (
-        <p className="pay-line">Nhập số tiền để hiện mã chuyển khoản và mở app ngân hàng.</p>
+        <p className="pay-line">Nhập số tiền để hiện mã chuyển khoản.</p>
       )}
     </div>
   );
@@ -440,7 +366,7 @@ export default function ScanView({ onUse, coords, onChanged }) {
     const rows = [
       ["Địa điểm", d.merchant_name || "Địa điểm chưa rõ"],
       ["Số tiền", `${new Intl.NumberFormat("vi-VN").format(d.amount)} đ`],
-      ["Ngân hàng nhận", d.bank_bin ? `BIN ${d.bank_bin}` : "—"],
+      ["Ngân hàng nhận", d.bank_bin ? bankName(d.bank_bin) : "—"],
       ["Số tài khoản", d.account || "—"],
       ["Toạ độ GPS", d.lat != null ? `${Number(d.lat).toFixed(5)}, ${Number(d.lon).toFixed(5)}` : "không có"],
       ["Thời gian xác nhận", new Date().toLocaleString("vi-VN")],
@@ -537,7 +463,9 @@ export default function ScanView({ onUse, coords, onChanged }) {
               {result.account ? (
                 <div>
                   <dt>Số tài khoản nhận</dt>
-                  <dd>{result.account}</dd>
+                  <dd>
+                    {result.account} · {bankName(result.bank_bin)}
+                  </dd>
                 </div>
               ) : null}
               <div>

@@ -14,6 +14,18 @@ CREATE TABLE email_verifications (
 	PRIMARY KEY (id), 
 	FOREIGN KEY(user_id) REFERENCES users (id)
 );
+CREATE TABLE linked_bank_accounts (
+	id VARCHAR NOT NULL, 
+	user_id VARCHAR NOT NULL, 
+	bank_bin VARCHAR(6) NOT NULL, 
+	account VARCHAR(19) NOT NULL, 
+	account_name VARCHAR(64) NOT NULL, 
+	bank_app_id VARCHAR(32) NOT NULL, 
+	updated_at DATETIME NOT NULL, 
+	PRIMARY KEY (id), 
+	UNIQUE (user_id), 
+	FOREIGN KEY(user_id) REFERENCES users (id)
+);
 CREATE TABLE oauth_accounts (
 	id VARCHAR NOT NULL, 
 	user_id VARCHAR NOT NULL, 
@@ -98,6 +110,7 @@ CREATE TABLE users (
 );
 CREATE UNIQUE INDEX ix_email_verifications_token ON email_verifications (token);
 CREATE INDEX ix_email_verifications_user_id ON email_verifications (user_id);
+CREATE UNIQUE INDEX ix_linked_bank_accounts_user_id ON linked_bank_accounts (user_id);
 CREATE INDEX ix_oauth_accounts_provider ON oauth_accounts (provider);
 CREATE INDEX ix_oauth_accounts_provider_account_id ON oauth_accounts (provider_account_id);
 CREATE INDEX ix_oauth_accounts_user_id ON oauth_accounts (user_id);

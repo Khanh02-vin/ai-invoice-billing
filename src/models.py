@@ -57,6 +57,25 @@ class OAuthAccount(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_utcnow)
 
 
+class LinkedBankAccount(SQLModel, table=True):
+    """Tài khoản ngân hàng của user dùng để nhận tiền / gửi tiền.
+
+    Một dòng mỗi user. `bank_app_id` là app ngân hàng họ dùng để gửi tiền
+    (mã app, không phải BIN); rỗng nghĩa là chỉ dùng số tài khoản + QR.
+    """
+
+    __tablename__ = "linked_bank_accounts"
+    __table_args__ = (UniqueConstraint("user_id"),)
+
+    id: str = Field(default_factory=_new_id, primary_key=True)
+    user_id: str = Field(foreign_key="users.id", index=True)
+    bank_bin: str = Field(default="", max_length=6)
+    account: str = Field(default="", max_length=19)
+    account_name: str = Field(default="", max_length=64)
+    bank_app_id: str = Field(default="", max_length=32)
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
 class EmailVerification(SQLModel, table=True):
     __tablename__ = "email_verifications"
 

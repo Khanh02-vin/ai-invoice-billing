@@ -2,7 +2,7 @@
 
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::Json;
 use serde_json::{json, Value};
 
@@ -15,60 +15,6 @@ use crate::security::{
 use crate::store::{self, UserRow};
 use crate::timefmt;
 use crate::validation::{body_object, check_len, finish, opt_str_field, parse_body, str_field};
-
-/// str(request.base_url).rstrip("/") của Python — APP_URL ưu tiên, không có thì
-/// dựng từ Host header.
-fn base_url(settings: &crate::settings::Settings, headers: &HeaderMap) -> String {
-    if !settings.app_url.is_empty() {
-        return settings.app_url.clone();
-    }
-    headers
-        .get("host")
-        .and_then(|v| v.to_str().ok())
-        .map(|h| format!("http://{h}"))
-        .unwrap_or_default()
-}
-
-/// Tạo token xác minh mới + gửi email kèm link bấm-một-lần. False nếu không gửi được.
-async fn send_verification_email(
-    state: &AppState,
-    rid: &RequestId,
-    user: &UserRow,
-    base_url: &str,
-) -> Result<bool, AppError> {
-    let to = crate::mail::user_email(&user.email, &user.username);
-    if to.is_empty() || !state.settings.email_enabled() {
-        return Ok(false);
-    }
-    let token = crate::security::token_urlsafe_32();
-    let expires_at = {
-        let expiry = chrono::Utc::now() + chrono::Duration::hours(24);
-        timefmt::py_isoformat(expiry.naive_utc())
-    };
-    store::create_email_verification(&state.pool, rid, &user.id, &token, &expires_at).await?;
-    let mut lines = vec![
-        format!("Xin chào {},", user.username),
-        String::new(),
-        "Bấm link sau để xác nhận địa chỉ email:".to_owned(),
-    ];
-    if !base_url.is_empty() {
-        lines.push(format!("{base_url}/auth/verify-email/confirm?token={token}"));
-    }
-    lines.extend([
-        String::new(),
-        "Hoặc gửi mã này tới POST /auth/verify-email:".to_owned(),
-        token.clone(),
-        String::new(),
-        "Link/mã hết hạn sau 24 giờ.".to_owned(),
-    ]);
-    Ok(crate::mail::send_mail(
-        &state.settings,
-        &to,
-        "Xác nhận email — Invoice & Billing",
-        &lines.join("\n"),
-    )
-    .await)
-}
 
 /// Rate limit dependency của FastAPI — chạy sau body validation, trước handler logic.
 fn check_rate_limit(
@@ -127,7 +73,6 @@ pub async fn register(
     State(state): State<AppState>,
     rid: RequestId,
     ip: ClientIp,
-    headers: HeaderMap,
     body: Bytes,
 ) -> AppResult<Json<Value>> {
     let (username, password, email) = parse_user_create(&body)?;
@@ -167,31 +112,19 @@ pub async fn register(
         username: username.clone(),
         password_hash: hash_password(&password),
         created_at: timefmt::now_storage(),
-        verified: false,
+        verified: true,
         email: email.clone().unwrap_or_default(),
     };
     store::insert_user(&state.pool, &rid, &user).await?;
-    // Demo không có SMTP: AUTO_VERIFY_EMAIL xác minh luôn để lần đăng nhập sau
-    // không bị chặn EMAIL_NOT_VERIFIED (khớp app.py).
-    if settings.auto_verify_email {
-        store::set_verified(&state.pool, &rid, &user.id, true).await?;
-    }
     let jti = new_jti();
     let refresh = create_refresh_token(&user.id, &jti, &settings.jwt_secret);
     store::store_refresh_token(&state.pool, &rid, &jti, &user.id, &refresh_expiry()).await?;
-    // Gửi email xác minh ngay (best-effort): SMTP chưa cấu hình hoặc user không
-    // có email -> verification_sent=False.
-    let mut verification_sent = false;
-    if !user.email.is_empty() {
-        let base = base_url(settings, &headers);
-        verification_sent = send_verification_email(&state, &rid, &user, &base).await?;
-    }
     Ok(Json(json!({
         "access_token": create_token(&user.id, settings.jwt_expiry_days, &settings.jwt_secret),
         "token_type": "bearer",
         "refresh_token": refresh,
-        "verification_sent": verification_sent,
-        "verified": settings.auto_verify_email,
+        "verification_sent": false,
+        "verified": true,
     })))
 }
 
@@ -220,14 +153,6 @@ pub async fn login(
     };
     if !verify_password(&password, &user.password_hash) {
         return Err(invalid_credentials(&rid));
-    }
-    if !user.verified {
-        return Err(AppError::new(
-            "EMAIL_NOT_VERIFIED",
-            "Vui lòng xác minh email trước.",
-            StatusCode::FORBIDDEN,
-        )
-        .with_request_id(&rid));
     }
     let jti = new_jti();
     let refresh = create_refresh_token(&user.id, &jti, &settings.jwt_secret);

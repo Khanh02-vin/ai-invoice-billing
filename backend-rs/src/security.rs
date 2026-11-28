@@ -9,7 +9,6 @@ use base64::Engine;
 use jsonwebtoken::{decode, encode, Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
@@ -182,15 +181,6 @@ pub fn jwt_header(token: &str) -> Option<Header> {
 }
 
 /// jwt.decode RS256 id_token của Google: audience = client_id, issuers như
-/// Python, exp mặc định validate. Trả claims thô (Value) cho caller shape.
-pub fn decode_rs256_google(token: &str, jwk: &jsonwebtoken::jwk::Jwk, audience: &str) -> Option<Value> {
-    let mut validation = Validation::new(Algorithm::RS256);
-    validation.set_audience(&[audience]);
-    validation.set_issuer(&["https://accounts.google.com", "accounts.google.com"]);
-    let key = DecodingKey::from_jwk(jwk).ok()?;
-    decode::<Value>(token, &key, &validation).ok().map(|data| data.claims)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

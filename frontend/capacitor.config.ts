@@ -8,14 +8,8 @@ const config: CapacitorConfig = {
     allowMixedContent: false,
   },
   server: {
-    // Deeplink mở app ngân hàng/ví (dl.vietqr.io, img.vietqr.io, api.vietqr.io,
-    // nominatim.openstreetmap.org) phải được phép ra ngoài WebView.
-    allowNavigation: [
-      "dl.vietqr.io",
-      "img.vietqr.io",
-      "api.vietqr.io",
-      "nominatim.openstreetmap.org",
-    ],
+    // Mở link gợi ý quán ra khỏi WebView (bản đồ/gợi ý dùng OSM).
+    allowNavigation: ["nominatim.openstreetmap.org"],
   },
 };
 

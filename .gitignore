@@ -65,3 +65,8 @@ frontend/ios/capacitor-cordova-ios-plugins/sources/
 *.apk
 *.ipa
 *.keystore
+*.jks
+# Mật khẩu keystore phát hành — KHÔNG BAO GIỜ commit
+frontend/android/keystore.properties
+# Ảnh QR sinh ra để kiểm chứng — artifact tạm, không phải mã nguồn
+qr-samples/

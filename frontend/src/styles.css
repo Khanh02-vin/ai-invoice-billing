@@ -152,49 +152,6 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   margin-bottom: 14px;
 }
 
-.auth-divider {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 16px 0;
-  color: var(--text-dim);
-  font-size: var(--fs-xs);
-}
-
-.auth-divider::before,
-.auth-divider::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--border);
-}
-
-.google-button {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 10px 16px;
-  background: var(--surface-2);
-  color: var(--text);
-  border: 1px solid var(--border);
-}
-
-.google-button:hover:not(:disabled) { border-color: var(--neutral); }
-
-.google-mark {
-  display: inline-grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: #fff;
-  color: #1a73e8;
-  font-weight: 700;
-  font-size: var(--fs-xs);
-}
-
 .toggle {
   margin-top: 18px;
   font-size: var(--fs-sm);
@@ -595,6 +552,9 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
 }
+
+/* QR vẽ bằng SVG ngay trong app (không tải ảnh từ server) */
+.pay-qr svg { display: block; width: 100%; height: auto; }
 
 .pay-more > summary { font-size: var(--fs-xs); color: var(--text-dim); cursor: pointer; }
 .pay-more[open] > summary { margin-bottom: 8px; }

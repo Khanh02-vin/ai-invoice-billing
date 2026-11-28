@@ -17,6 +17,7 @@ from src.discovery import percentile
 from src.geo import haversine_km
 from src.models import (
     EmailVerification,
+    LinkedBankAccount,
     OAuthAccount,
     PasswordReset,
     Place,
@@ -133,6 +134,44 @@ class UserRepository:
             if not account:
                 return False
             session.delete(account)
+            session.commit()
+            return True
+
+    # ---- Linked bank account (một dòng/user) ----
+
+    def get_linked_bank(self, user_id: str) -> LinkedBankAccount | None:
+        with self.db.get_session() as session:
+            return session.exec(
+                select(LinkedBankAccount).where(LinkedBankAccount.user_id == user_id)
+            ).first()
+
+    def upsert_linked_bank(
+        self, user_id: str, bank_bin: str, account: str, account_name: str = "", bank_app_id: str = ""
+    ) -> LinkedBankAccount:
+        with self.db.get_session() as session:
+            row = session.exec(
+                select(LinkedBankAccount).where(LinkedBankAccount.user_id == user_id)
+            ).first()
+            if row is None:
+                row = LinkedBankAccount(user_id=user_id)
+                session.add(row)
+            row.bank_bin = bank_bin
+            row.account = account
+            row.account_name = account_name
+            row.bank_app_id = bank_app_id
+            row.updated_at = datetime.now(UTC)
+            session.commit()
+            session.refresh(row)
+            return row
+
+    def delete_linked_bank(self, user_id: str) -> bool:
+        with self.db.get_session() as session:
+            row = session.exec(
+                select(LinkedBankAccount).where(LinkedBankAccount.user_id == user_id)
+            ).first()
+            if not row:
+                return False
+            session.delete(row)
             session.commit()
             return True
 

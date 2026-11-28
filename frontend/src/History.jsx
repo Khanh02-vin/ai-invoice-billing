@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, compressImage, fmtVnd, getToken, API_BASE, SPEND_LABEL } from "./api";
-import { CATEGORY_LABELS, categoryLabel, tiktokSearchUrl } from "./labels";
+import { CATEGORY_LABELS, categoryLabel, openTiktok, tiktokSearchUrl } from "./labels";
 
 const EMPTY_FORM = {
   query: "",
@@ -115,6 +115,7 @@ export default function History({ coords, draft, onScan, onChanged }) {
   }
 
   function pickSuggestion(place) {
+    openTiktok(place.name);
     setForm((current) => ({
       ...current,
       query: place.name,

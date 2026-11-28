@@ -21,3 +21,15 @@ export function distanceText(km) {
 export function tiktokSearchUrl(name) {
   return `https://www.tiktok.com/search?q=${encodeURIComponent(name || "")}`;
 }
+
+// Chọn địa chỉ → mở luôn trang TikTok của quán đó.
+// Web/PWA: tab mới. Capacitor: external URL đi ra trình duyệt hệ thống
+// (tiktok.com không có trong server.allowNavigation).
+export function openTiktok(name) {
+  const url = tiktokSearchUrl(name);
+  if (window.Capacitor?.isNativePlatform?.()) {
+    window.location.assign(url);
+  } else {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+}

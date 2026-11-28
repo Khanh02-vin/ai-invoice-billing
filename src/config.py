@@ -42,45 +42,13 @@ class Settings:
     open_registration: bool = field(
         default_factory=lambda: _bool_env("OPEN_REGISTRATION", default=False)
     )
-    # Bản demo không có SMTP: tự đánh dấu đã xác minh để user đăng nhập lại được.
-    # Mặc định TẮT — production phải xác minh email thật.
-    auto_verify_email: bool = field(
-        default_factory=lambda: _bool_env("AUTO_VERIFY_EMAIL", default=False)
-    )
-
     # CORS
     cors_origins: list[str] = field(
         default_factory=lambda: _list_env("CORS_ORIGINS", _DEFAULT_DEV_ORIGINS)
     )
 
-    google_oauth_client_id: str = field(default_factory=lambda: os.getenv("GOOGLE_CLIENT_ID", ""))
-    google_oauth_client_secret: str = field(default_factory=lambda: os.getenv("GOOGLE_CLIENT_SECRET", ""))
-    google_oauth_redirect_uri: str = field(default_factory=lambda: os.getenv("GOOGLE_REDIRECT_URI", ""))
-
-    @property
-    def google_oauth_enabled(self) -> bool:
-        return bool(
-            self.google_oauth_client_id
-            and self.google_oauth_client_secret
-            and self.google_oauth_redirect_uri
-        )
-
-    # Email transport (SMTP). When configured, offline token returns are disabled.
-    smtp_host: str = field(default_factory=lambda: os.getenv("EMAIL_SMTP_HOST", ""))
-    smtp_port: int = field(default_factory=lambda: int(os.getenv("EMAIL_SMTP_PORT", "0")))
-    smtp_user: str = field(default_factory=lambda: os.getenv("EMAIL_SMTP_USER", ""))
-    smtp_pass: str = field(default_factory=lambda: os.getenv("EMAIL_SMTP_PASS", ""))
-    email_from: str = field(default_factory=lambda: os.getenv("EMAIL_FROM", ""))
-
-    # Base URL công khai của API, dùng dựng link trong email (xác minh / reset).
-    # Bỏ trống -> lấy request.base_url (đúng khi request tới thẳng API, nhưng sau
-    # reverse proxy phải set tường minh, VD http://127.0.0.1:8000).
+    # Base URL công khai của API — dùng cho link trong tài liệu/redirect.
     app_url: str = field(default_factory=lambda: os.getenv("APP_URL", ""))
-
-    @property
-    def email_enabled(self) -> bool:
-        """Email transport is considered enabled when SMTP host is configured."""
-        return bool(self.smtp_host and self.smtp_port)
 
     # Rate limiting (sliding window, per endpoint policy)
     # Format for env: RL_AUTH_LOGIN=5:60 means 5 requests per 60 seconds.
@@ -142,18 +110,6 @@ class Settings:
             raise RuntimeError(
                 "Production KHÔNG ĐƯỢC bật ALLOW_DEV_PASSWORD_RESET: endpoint đó cho "
                 "đổi mật khẩu mọi tài khoản mà không cần email."
-            )
-        if any((self.google_oauth_client_id, self.google_oauth_client_secret, self.google_oauth_redirect_uri)) and not self.google_oauth_enabled:
-            raise RuntimeError(
-                "Google OAuth production config requires GOOGLE_CLIENT_ID, "
-                "GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI together."
-            )
-        if not self.email_enabled:
-            import logging
-
-            logging.warning(
-                "Production: email transport chưa cấu hình (EMAIL_SMTP_HOST/EMAIL_SMTP_PORT). "
-                "Cần cấu hình SMTP trước khi gửi email thực tế."
             )
 
 

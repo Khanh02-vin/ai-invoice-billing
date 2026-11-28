@@ -1,14 +1,43 @@
-//! Điểm vào: settings → pool → schema → serve. Fail-fast như app.py import.
+//! Điểm vào: `serve` (mặc định) hoặc `reset-password <username> <password>`.
+//!
+//! reset-password dùng ĐÚNG hàm hash và bảng refresh_tokens của server, để
+//! image production (chỉ có Rust, không Python) vẫn đặt lại mật khẩu được:
+//!
+//!   docker compose -f compose.prod.yml exec backend-rs \
+//!     quanh-ta-backend reset-password <username> <new_password>
 
-use quanh_ta_backend::{db, routes::{build_router, AppState}, settings::Settings};
+use quanh_ta_backend::error::RequestId;
+use quanh_ta_backend::security::hash_password;
+use quanh_ta_backend::{db, routes::{build_router, AppState}, settings::Settings, store};
 
 #[tokio::main]
 async fn main() {
-    let settings = Settings::from_env();
-    if let Err(err) = settings.ensure_production_readiness() {
-        eprintln!("{err}");
-        std::process::exit(1);
+    let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(String::as_str) {
+        Some("reset-password") => {
+            let (Some(username), Some(password)) = (args.get(2), args.get(3)) else {
+                eprintln!("Dùng: quanh-ta-backend reset-password <username> <new_password>");
+                std::process::exit(2);
+            };
+            if password.len() < 6 {
+                eprintln!("Mật khẩu phải có ít nhất 6 ký tự.");
+                std::process::exit(2);
+            }
+            if let Err(err) = reset_password(username, password).await {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+        }
+        Some(other) => {
+            eprintln!("Lệnh không hợp lệ: {other}");
+            eprintln!("Dùng: quanh-ta-backend [serve | reset-password <username> <new_password>]");
+            std::process::exit(2);
+        }
+        None => serve().await,
     }
+}
+
+async fn open_db(settings: &Settings) -> db::Pool {
     let pool = match db::connect(&settings.database_path).await {
         Ok(pool) => pool,
         Err(err) => {
@@ -20,6 +49,37 @@ async fn main() {
         eprintln!("Không tạo được schema: {err}");
         std::process::exit(1);
     }
+    pool
+}
+
+async fn reset_password(username: &str, password: &str) -> Result<(), String> {
+    let settings = Settings::from_env();
+    let pool = open_db(&settings).await;
+    let rid = RequestId(quanh_ta_backend::security::new_request_id());
+
+    let user = store::get_user_by_username_tolerant(&pool, &rid, username)
+        .await
+        .map_err(|e| format!("Lỗi truy vấn: {}", e.message))?
+        .ok_or_else(|| format!("Không tìm thấy user '{username}'."))?;
+
+    store::update_password(&pool, &rid, &user.id, &hash_password(password))
+        .await
+        .map_err(|e| format!("Cập nhật mật khẩu thất bại: {}", e.message))?;
+    store::revoke_all_user_refresh_tokens(&pool, &rid, &user.id)
+        .await
+        .map_err(|e| format!("Thu hồi phiên thất bại: {}", e.message))?;
+
+    println!("Đã đặt lại mật khẩu cho '{}' và thu hồi mọi phiên.", user.username);
+    Ok(())
+}
+
+async fn serve() {
+    let settings = Settings::from_env();
+    if let Err(err) = settings.ensure_production_readiness() {
+        eprintln!("{err}");
+        std::process::exit(1);
+    }
+    let pool = open_db(&settings).await;
 
     let port = settings.port;
     let http = reqwest::Client::new();
@@ -28,9 +88,6 @@ async fn main() {
         settings,
         http,
         limiter: std::sync::Arc::new(quanh_ta_backend::rate_limit::RateLimiter::default()),
-        oauth_states: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
-        oauth_exchanges: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
-        dev_reset_codes: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
     });
     let addr = format!("0.0.0.0:{port}");
     match tokio::net::TcpListener::bind(&addr).await {

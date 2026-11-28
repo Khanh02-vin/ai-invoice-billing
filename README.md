@@ -45,7 +45,7 @@ Không có AI/LLM trong luồng này. Chỉ lọc, xếp hạng và thống kê.
 - Tìm quán theo tên / loại / khoảng mức chi / bán kính.
 - Gợi ý quán quanh đây theo hồ sơ chi tiêu của bạn.
 - Gợi ý địa điểm từ OSM khi chưa có trong dữ liệu (đánh dấu rõ là chưa có giá).
-- Auth JWT, xác minh email qua SMTP (tuỳ chọn), Google OAuth (tuỳ chọn).
+- Auth JWT thuần (PBKDF2 + refresh token). Không OAuth, không SMTP, không dịch vụ ngoài.
 
 **Chưa làm (cố ý):** chia sẻ cộng đồng, nhập dữ liệu TikTok, chụp hoá đơn/OCR, LLM,
 tổ chức/API key/push/report.
@@ -62,7 +62,7 @@ tổ chức/API key/push/report.
 │   ├── places_osm.py        # gợi ý địa điểm từ OpenStreetMap (timeout 6s)
 │   ├── qr.py                # đọc số tiền/tên quán từ text QR (JSON, URL, số trần, VietQR)
 │   ├── api/deps.py          # current_user + get_db dùng chung
-│   ├── routers/             # auth_ext, google_oauth, places, spends, discover
+│   ├── routers/             # auth_ext, bank_account, places, spends, discover
 │   └── store/sql_repository.py  # SQLite: Database, UserRepository, PlaceRepository, SpendRepository
 ├── frontend/src/            # React 18 + Vite: Discover.jsx, History.jsx, MapView.jsx
 ├── tests/                   # pytest: auth, places, spends, discovery, QR, schema
@@ -134,12 +134,10 @@ Tất cả route dưới đây (trừ `/health`, `/ready`, `/auth/register`, `/a
 
 | Method | Endpoint | Mô tả |
 |---|---|---|
-| POST | `/auth/register` | Đăng ký (email xác minh nếu cấu hình SMTP) |
+| POST | `/auth/register` | Đăng ký (dùng được ngay, không cần xác minh email) |
 | POST | `/auth/login` | Lấy access + refresh token |
-| POST | `/auth/verify-email` | Xác minh bằng token |
-| POST | `/auth/resend-verification` | Gửi lại link xác minh |
-| POST | `/auth/forgot-password` / `/auth/reset-password` | Đặt lại mật khẩu |
 | POST | `/auth/refresh` / `/auth/revoke` | Refresh / thu hồi token |
+| GET/PUT/DELETE | `/auth/bank-account` | Tài khoản ngân hàng nhận tiền của bạn (một dòng/user) |
 | GET | `/places?q=&category=&lat=&lon=&radius_m=&min_price=&max_price=` | Tìm địa điểm; lọc giá theo **mức chi của bạn** |
 | POST | `/places` | Thêm địa điểm (cùng tên + ≤50 m → gộp) |
 | GET | `/places/nearby?lat=&lon=&radius_m=` | Gợi ý OSM, luôn `priced: false` |
@@ -158,7 +156,7 @@ Mọi response chứa số tiền đều kèm `spend_label: "mức chi ghi nhậ
 pytest -q
 ```
 
-Bao phủ: auth + hardening, Google OAuth, cách ly dữ liệu giữa user, gộp địa điểm theo
+Bao phủ: auth + hardening, tài khoản ngân hàng, cách ly dữ liệu giữa user, gộp địa điểm theo
 tên + khoảng cách, ghi/xoá lần chi, `spend_per_person`, parse QR (JSON/URL/số trần/VietQR/rác),
 bands mặc định khi thiếu mẫu, thứ tự ưu tiên của việc khớp mức chi so với khoảng cách,
 quán chưa có giá không được chấm điểm, và `test_schema_migration.py` khoá hành vi

@@ -786,6 +786,73 @@ pub async fn revoke_all_user_refresh_tokens(
         .map_err(|e| internal(rid, e))
 }
 
+// ---- Linked bank account (một dòng/user) ----
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct LinkedBankRow {
+    pub bank_bin: String,
+    pub account: String,
+    pub account_name: String,
+    pub bank_app_id: String,
+}
+
+pub async fn get_linked_bank(
+    db: &Db,
+    rid: &RequestId,
+    user_id: &str,
+) -> Result<Option<LinkedBankRow>, AppError> {
+    sqlx::query_as::<_, LinkedBankRow>(
+        "SELECT bank_bin, account, account_name, bank_app_id \
+         FROM linked_bank_accounts WHERE user_id = ?",
+    )
+    .bind(user_id)
+    .fetch_optional(db)
+    .await
+    .map_err(|e| internal(rid, e))
+}
+
+/// INSERT ... ON CONFLICT(user_id) DO UPDATE — một dòng/user, idempotent.
+pub async fn upsert_linked_bank(
+    db: &Db,
+    rid: &RequestId,
+    user_id: &str,
+    bank_bin: &str,
+    account: &str,
+    account_name: &str,
+    bank_app_id: &str,
+) -> Result<(), AppError> {
+    sqlx::query(
+        "INSERT INTO linked_bank_accounts \
+           (id, user_id, bank_bin, account, account_name, bank_app_id, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?) \
+         ON CONFLICT(user_id) DO UPDATE SET \
+           bank_bin = excluded.bank_bin, account = excluded.account, \
+           account_name = excluded.account_name, bank_app_id = excluded.bank_app_id, \
+           updated_at = excluded.updated_at",
+    )
+    .bind(uuid::Uuid::new_v4().simple().to_string())
+    .bind(user_id)
+    .bind(bank_bin)
+    .bind(account)
+    .bind(account_name)
+    .bind(bank_app_id)
+    .bind(crate::timefmt::now_storage())
+    .execute(db)
+    .await
+    .map(|_| ())
+    .map_err(|e| internal(rid, e))
+}
+
+/// Trả false khi user chưa có liên kết nào để xoá.
+pub async fn delete_linked_bank(db: &Db, rid: &RequestId, user_id: &str) -> Result<bool, AppError> {
+    sqlx::query("DELETE FROM linked_bank_accounts WHERE user_id = ?")
+        .bind(user_id)
+        .execute(db)
+        .await
+        .map(|r| r.rows_affected() > 0)
+        .map_err(|e| internal(rid, e))
+}
+
 // ---- OAuth accounts (Google OAuth) ----
 
 #[derive(Debug, Clone, sqlx::FromRow)]

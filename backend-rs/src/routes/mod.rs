@@ -3,8 +3,8 @@
 
 pub mod auth;
 pub mod auth_ext;
+pub mod bank_account;
 pub mod discover;
-pub mod google_oauth;
 pub mod health;
 pub mod places;
 pub mod spends;
@@ -16,7 +16,6 @@ use axum::response::Response;
 use axum::routing::{delete, get, post};
 use axum::{middleware, Router};
 use sqlx::SqlitePool;
-use std::collections::HashMap;
 use tower_http::cors::CorsLayer;
 
 use crate::error::{fallback_method_not_allowed, fallback_not_found, RequestId};
@@ -29,13 +28,6 @@ pub struct AppState {
     pub settings: Settings,
     pub http: reqwest::Client,
     pub limiter: std::sync::Arc<crate::rate_limit::RateLimiter>,
-    /// State OAuth (nonce → action, expiry) — single-use, TTL 600s
-    pub oauth_states: std::sync::Arc<std::sync::Mutex<HashMap<String, (String, f64)>>>,
-    /// Exchange code → (user_id, expiry) — single-use, TTL 60s
-    pub oauth_exchanges: std::sync::Arc<std::sync::Mutex<HashMap<String, (String, f64)>>>,
-    /// Dev reset OTP: username → (code 6 số, user_id, expiry, attempts)
-    pub dev_reset_codes:
-        std::sync::Arc<std::sync::Mutex<HashMap<String, (String, String, f64, u32)>>>,
 }
 
 pub fn build_router(state: AppState) -> Router {
@@ -46,29 +38,15 @@ pub fn build_router(state: AppState) -> Router {
         .route("/auth/register", post(auth::register))
         .route("/auth/login", post(auth::login))
         .route("/auth/me", get(auth::me))
-        .route("/auth/verify-email", post(auth_ext::verify_email))
-        .route("/auth/verify-email/confirm", get(auth_ext::confirm_email_get))
-        .route("/auth/resend-verification", post(auth_ext::resend_verification))
-        .route("/auth/forgot-password", post(auth_ext::forgot_password))
-        .route("/auth/reset-password", post(auth_ext::reset_password))
-        .route("/auth/reset-status", get(auth_ext::reset_status))
-        .route(
-            "/auth/reset-password/confirm",
-            get(auth_ext::reset_password_confirm),
-        )
-        .route("/auth/dev-reset-password", post(auth_ext::dev_reset_password))
-        .route("/auth/dev-reset-password/request", post(auth_ext::dev_reset_request))
-        .route("/auth/dev-reset-password/confirm", post(auth_ext::dev_reset_confirm))
         .route("/auth/refresh", post(auth_ext::refresh))
         .route("/auth/revoke", post(auth_ext::revoke))
-        .route("/auth/google/status", get(google_oauth::status))
-        .route("/auth/google/start", get(google_oauth::start))
-        .route("/auth/google/link", get(google_oauth::link_start))
-        .route("/auth/google/link/start", get(google_oauth::link_start))
-        .route("/auth/google/callback", get(google_oauth::callback))
-        .route("/auth/google/exchange", post(google_oauth::exchange))
-        .route("/auth/google/unlink", delete(google_oauth::unlink))
-        .route("/auth/google/link", delete(google_oauth::unlink))
+        .route("/auth/dev-reset-password", post(auth_ext::dev_reset_password))
+        .route(
+            "/auth/bank-account",
+            get(bank_account::get_account)
+                .put(bank_account::put_account)
+                .delete(bank_account::delete_account),
+        )
         .route("/spends", post(spends::create_spend).get(spends::list_spends))
         .route("/spends/parse-qr", post(spends::parse_qr))
         .route(

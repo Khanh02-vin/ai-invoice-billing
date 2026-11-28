@@ -29,17 +29,36 @@ impl FromRequestParts<AppState> for RequestId {
     }
 }
 
-/// IP client đáng tin cậy — mirror _client_ip_from_scope của Python:
-/// ưu tiên peer kết nối; chỉ dùng X-Forwarded-For (phần tử CUỐI) khi peer nằm
-/// trong RATE_LIMIT_TRUSTED_PROXIES. Không có trusted proxy → XFF bị bỏ qua.
+/// IP client đáng tin cậy — mirror _client_ip_from_scope của Python.
+///
+/// Chỉ tin header khi peer kết nối nằm trong RATE_LIMIT_TRUSTED_PROXIES.
+/// Lấy phần tử CUỐI của X-Forwarded-For: Caddy **append** IP của peer thật vào
+/// cuối, còn phần đầu do client tự gửi nên giả mạo được. (Đã kiểm chứng: client
+/// gửi "6.6.6.6" → upstream nhận "6.6.6.6, 127.0.0.1", IP Caddy nằm ở cuối.)
+///
+/// KHÔNG dùng X-Real-IP: Caddy mặc định không đặt header này, nên giá trị đến
+/// từ chính client — tin nó là mở đường né rate limit bằng header giả.
 pub struct ClientIp(pub String);
+
+/// Chọn IP client từ peer + header. Tách riêng để test không cần HTTP.
+pub fn resolve_client_ip(peer: &str, trusted: &[String], forwarded_for: Option<&str>) -> String {
+    if trusted.is_empty() || !trusted.iter().any(|p| p == peer) {
+        return peer.to_owned();
+    }
+    forwarded_for
+        .and_then(|v| v.rsplit(',').next())
+        .map(|s| s.trim())
+        .and_then(|s| s.parse::<std::net::IpAddr>().ok())
+        .map(|ip| ip.to_string())
+        .unwrap_or_else(|| peer.to_owned())
+}
 
 impl FromRequestParts<AppState> for ClientIp {
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        _state: &AppState,
+        state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let peer = parts
             .extensions
@@ -47,25 +66,16 @@ impl FromRequestParts<AppState> for ClientIp {
             .map(|c| c.0.ip().to_string())
             .unwrap_or_else(|| "unknown".to_owned());
 
-        let trusted: std::collections::HashSet<String> = std::env::var("RATE_LIMIT_TRUSTED_PROXIES")
-            .unwrap_or_default()
-            .split(',')
-            .map(|p| p.trim().to_owned())
-            .filter(|p| !p.is_empty())
-            .collect();
-        if trusted.is_empty() {
-            return Ok(Self(peer));
-        }
-        let Some(xff) = parts.headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) else {
-            return Ok(Self(peer));
-        };
-        if !trusted.contains(&peer) {
-            return Ok(Self(peer));
-        }
-        match xff.rsplit(',').next().map(|s| s.trim()).and_then(|s| s.parse::<std::net::IpAddr>().ok()) {
-            Some(ip) => Ok(Self(ip.to_string())),
-            None => Ok(Self(peer)),
-        }
+        let forwarded = parts
+            .headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok());
+
+        Ok(Self(resolve_client_ip(
+            &peer,
+            &state.settings.rate_limit_trusted_proxies,
+            forwarded,
+        )))
     }
 }
 
@@ -114,5 +124,55 @@ impl FromRequestParts<AppState> for CurrentUser {
             }),
             None => Err(unauthorized_invalid()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_client_ip;
+
+    fn trusted() -> Vec<String> {
+        vec!["172.28.0.10".to_owned()]
+    }
+
+    #[test]
+    fn uses_last_forwarded_for_from_caddy() {
+        // Caddy append IP thật vào cuối; phần đầu là client tự gửi (giả mạo).
+        assert_eq!(
+            resolve_client_ip("172.28.0.10", &trusted(), Some("6.6.6.6, 203.0.113.9")),
+            "203.0.113.9"
+        );
+    }
+
+    #[test]
+    fn single_forwarded_value_is_the_peer() {
+        assert_eq!(
+            resolve_client_ip("172.28.0.10", &trusted(), Some("203.0.113.9")),
+            "203.0.113.9"
+        );
+    }
+
+    #[test]
+    fn ignores_headers_from_untrusted_peer() {
+        assert_eq!(
+            resolve_client_ip("198.51.100.7", &trusted(), Some("1.2.3.4")),
+            "198.51.100.7"
+        );
+    }
+
+    #[test]
+    fn ignores_headers_when_no_trusted_proxies_configured() {
+        assert_eq!(
+            resolve_client_ip("127.0.0.1", &[], Some("1.2.3.4")),
+            "127.0.0.1"
+        );
+    }
+
+    #[test]
+    fn falls_back_to_peer_on_garbage_header() {
+        assert_eq!(
+            resolve_client_ip("172.28.0.10", &trusted(), Some("not-an-ip")),
+            "172.28.0.10"
+        );
     }
 }

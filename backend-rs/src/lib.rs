@@ -6,7 +6,6 @@ pub mod discovery;
 pub mod error;
 pub mod extract;
 pub mod geo;
-pub mod mail;
 pub mod osm;
 pub mod qr;
 pub mod rate_limit;

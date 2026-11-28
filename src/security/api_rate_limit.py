@@ -71,17 +71,18 @@ def _client_ip_from_scope(scope: dict, trusted_proxies: set[str] | None) -> str:
 
     headers = scope.get("headers", [])
     headers_dict = {k.decode(): v.decode() for k, v in headers}
+
+    # Chỉ dùng header khi immediate peer là trusted proxy.
+    if client_host not in trusted_proxies:
+        return client_host
+
     xff = headers_dict.get("x-forwarded-for")
     if not xff:
         return client_host
 
-    # Chỉ dùng X-Forwarded-For khi immediate peer là trusted proxy.
-    if client_host not in trusted_proxies:
-        return client_host
-
-    # Lấy phần tử CUỐI của X-Forwarded-For: proxy tin cậy nối IP client thật
-    # vào cuối danh sách. Phần tử đầu do client tự gửi nên giả mạo được để né
-    # limit — dùng phần tử cuối thì giả mạo vô hiệu.
+    # Lấy phần tử CUỐI của X-Forwarded-For: Caddy APPEND IP thật vào cuối, phần
+    # đầu do client tự gửi nên giả mạo được. KHÔNG đọc X-Real-IP vì Caddy mặc
+    # định không đặt header đó — giá trị sẽ đến thẳng từ client.
     try:
         forwarded = xff.split(",")[-1].strip()
         ipaddress.ip_address(forwarded)

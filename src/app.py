@@ -30,9 +30,8 @@ from .middleware import (
 )
 from .models import Token, User, UserCreate, UserPublic
 from .routers.auth_ext import router as auth_ext_router
-from .routers.auth_ext import send_verification_email
+from .routers.bank_account import router as bank_account_router
 from .routers.discover import router as discover_router
-from .routers.google_oauth import router as google_oauth_router
 from .routers.places import router as places_router
 from .routers.spends import router as spends_router
 from .security.api_rate_limit import RateLimitExceeded, rate_limit_dependency
@@ -72,7 +71,7 @@ async def _handle_rate_limit_exceeded(request: Request, exc: RateLimitExceeded):
 
 # --- Routers ---
 app.include_router(auth_ext_router)
-app.include_router(google_oauth_router)
+app.include_router(bank_account_router)
 app.include_router(places_router)
 app.include_router(spends_router)
 app.include_router(discover_router)
@@ -107,7 +106,6 @@ def ready():
 @app.post("/auth/register", response_model=Token)
 def register(
     data: UserCreate,
-    request: Request,
     repo: UserRepository = Depends(user_repo),
     _rl: None = Depends(rate_limit_dependency("rate_limit_auth_register")),
 ):
@@ -122,25 +120,17 @@ def register(
     if data.email and "@" not in data.email:
         raise AppError("INVALID_EMAIL", "Email không hợp lệ.", status=400)
     user = repo.create(data.username, hash_password(data.password), email=data.email or "")
-    # Demo không có SMTP: nếu bật AUTO_VERIFY_EMAIL thì xác minh luôn, tránh việc
-    # đăng ký xong dùng được nhưng lần đăng nhập sau bị chặn EMAIL_NOT_VERIFIED.
-    if _settings.auto_verify_email:
-        repo.set_verified(user.id, True)
-        user.verified = True
+    # Không còn email xác minh: tài khoản dùng được ngay sau khi tạo.
+    repo.set_verified(user.id, True)
+    user.verified = True
     jti = secrets.token_urlsafe(24)
     refresh_token = create_refresh_jwt(user.id, jti)
     repo.store_refresh_token(jti, user.id, (datetime.now(UTC) + timedelta(days=30)).isoformat())
-    # Gửi email xác minh ngay (best-effort): SMTP chưa cấu hình hoặc user không có
-    # email -> verification_sent=False.
-    verification_sent = False
-    if user.email:
-        base_url = _settings.app_url or str(request.base_url).rstrip("/")
-        verification_sent = send_verification_email(user, repo, base_url=base_url)
     return {
         "access_token": create_token(user.id),
         "refresh_token": refresh_token,
-        "verification_sent": verification_sent,
-        "verified": bool(user.verified),
+        "verification_sent": False,
+        "verified": True,
     }
 
 
@@ -157,8 +147,6 @@ def login(
         user = repo.get_by_email(data.username)
     if not user or not verify_password(data.password, user.password_hash):
         raise AppError("INVALID_CREDENTIALS", "Sai tên người dùng hoặc mật khẩu.", status=401)
-    if not user.verified:
-        raise AppError("EMAIL_NOT_VERIFIED", "Vui lòng xác minh email trước.", status=403)
     jti = secrets.token_urlsafe(24)
     refresh_token = create_refresh_jwt(user.id, jti)
     repo.store_refresh_token(jti, user.id, (datetime.now(UTC) + timedelta(days=30)).isoformat())

@@ -104,7 +104,9 @@ services:
       - caddy-data:/data
       - caddy-config:/config
     depends_on:
-      backend:
+      # Caddy proxy mặc định sang backend-rs — chờ đúng service đó, không chờ
+      # backend Python (tránh race: Rust chưa lên nhưng Caddy đã route 502).
+      backend-rs:
         condition: service_healthy
 
 volumes:

@@ -18,10 +18,10 @@ struct TestCtx {
 }
 
 async fn make_ctx() -> TestCtx {
-    make_ctx_opts(false).await
+    make_ctx_opts().await
 }
 
-async fn make_ctx_opts(google_enabled: bool) -> TestCtx {
+async fn make_ctx_opts() -> TestCtx {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("test.db");
     // tempdir bị drop nếu trả về router thôi — giữ dir sống bằng Box leak
@@ -39,22 +39,16 @@ async fn make_ctx_opts(google_enabled: bool) -> TestCtx {
         jwt_secret: "test-secret-for-parity-only".into(),
         jwt_expiry_days: 7,
         open_registration: true,
-        auto_verify_email: true,
         cors_origins: vec!["http://localhost:5173".into()],
         database_path: db_path.to_owned(),
         port: 0,
-        smtp_host: String::new(),
-        smtp_port: 0,
-        smtp_user: String::new(),
-        smtp_pass: String::new(),
-        email_from: String::new(),
         app_url: String::new(),
         rate_limit_auth_login: "5:60".into(),
         rate_limit_auth_register: "3:60".into(),
         rate_limit_auth_resend: "3:300".into(),
-        google_oauth_client_id: if google_enabled { "test-client-id.apps.googleusercontent.com".into() } else { String::new() },
-        google_oauth_client_secret: if google_enabled { "test-secret".into() } else { String::new() },
-        google_oauth_redirect_uri: if google_enabled { "http://localhost:5173/auth/google/callback".into() } else { String::new() },
+        rate_limit_auth_forgot: "3:3600".into(),
+        reset_code_mode: "email".into(),
+        rate_limit_trusted_proxies: vec![],
         dev_password_reset: true,
     };
     let state = AppState {
@@ -62,9 +56,6 @@ async fn make_ctx_opts(google_enabled: bool) -> TestCtx {
         settings,
         http: reqwest::Client::new(),
         limiter: std::sync::Arc::new(quanh_ta_backend::rate_limit::RateLimiter::default()),
-        oauth_states: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
-        oauth_exchanges: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
-        dev_reset_codes: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
     };
     let app = build_router(state.clone());
     TestCtx { app, pool, state }
@@ -139,7 +130,7 @@ async fn auth_flow_register_login_me() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["token_type"], "bearer");
     assert_eq!(body["verification_sent"], false);
-    assert_eq!(body["verified"], true); // auto_verify_email bật trong test
+    assert_eq!(body["verified"], true); // đăng ký tự xác minh, không cần email
     assert!(body["access_token"].is_string());
     assert!(body["refresh_token"].is_string());
     let access = body["access_token"].as_str().unwrap();
@@ -717,154 +708,19 @@ async fn auth_ext_flow() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(body["error"]["message"], "Refresh token khong hop le hoac da thu hoi.");
 
-    // /auth/verify-email token rác → 400
-    let (status, body) = call(
-        &app,
-        "POST",
+    // Đã bỏ xác minh email + quên mật khẩu: các endpoint đó phải không còn tồn tại.
+    for path in [
         "/auth/verify-email",
-        None,
-        Some(json!({"token": "sai-token"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["error"]["code"], "INVALID_TOKEN");
-
-    // /auth/resend-verification — SMTP chưa cấu hình → 503 (trước cả 404)
-    let (status, body) = call(
-        &app,
-        "POST",
         "/auth/resend-verification",
-        None,
-        Some(json!({"username": "khongtonai"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(body["error"]["code"], "EMAIL_SERVICE_UNAVAILABLE");
-
-    // /auth/forgot-password — SMTP chưa cấu hình → 503
-    let (status, body) = call(
-        &app,
-        "POST",
         "/auth/forgot-password",
-        None,
-        Some(json!({"username": "extuser"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(body["error"]["code"], "EMAIL_SERVICE_UNAVAILABLE");
-
-    // /auth/reset-password token rác → 400
-    let (status, body) = call(
-        &app,
-        "POST",
         "/auth/reset-password",
-        None,
-        Some(json!({"token": "sai-token", "new_password": "matkhaumoi"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["error"]["code"], "INVALID_TOKEN");
+        "/auth/reset-status",
+    ] {
+        let (status, _) = call(&app, "POST", path, None, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "endpoint còn sống: {path}");
+    }
 
-    // HTML confirm: chèn token hợp lệ trực tiếp vào DB → bấm link 1 lần
-    let (_, user_row) = sqlx::query("SELECT id FROM users WHERE username = 'extuser'")
-        .fetch_one(&ctx.pool)
-        .await
-        .map(|r| {
-            let id: String = sqlx::Row::get(&r, "id");
-            (StatusCode::OK, id)
-        })
-        .unwrap();
-    sqlx::query(
-        "INSERT INTO email_verifications (id, user_id, token, expires_at, used, created_at) \
-         VALUES ('ev00000000000001', ?, 'htmltoken123', '2099-01-01T00:00:00+00:00', 0, '2026-01-01 00:00:00.000000')",
-    )
-    .bind(&user_row)
-    .execute(&ctx.pool)
-    .await
-    .unwrap();
-
-    let (status, _body, headers) = call_full(
-        &app,
-        "GET",
-        "/auth/verify-email/confirm?token=htmltoken123",
-        None,
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(headers["content-type"].to_str().unwrap().starts_with("text/html"));
-    // HTML parse: dùng raw call
-    let req = Request::builder()
-        .method("GET")
-        .uri("/auth/verify-email/confirm?token=htmltoken123")
-        .body(Body::empty())
-        .unwrap();
-    let res = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::BAD_REQUEST); // token đã used → single-use
-
-    // Token thứ hai chưa dùng → HTML thành công 200
-    sqlx::query(
-        "INSERT INTO email_verifications (id, user_id, token, expires_at, used, created_at) \
-         VALUES ('ev00000000000002', ?, 'htmltoken456', '2099-01-01T00:00:00+00:00', 0, '2026-01-01 00:00:00.000000')",
-    )
-    .bind(&user_row)
-    .execute(&ctx.pool)
-    .await
-    .unwrap();
-    let req = Request::builder()
-        .method("GET")
-        .uri("/auth/verify-email/confirm?token=htmltoken456")
-        .body(Body::empty())
-        .unwrap();
-    let res = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    assert!(res.headers()["content-type"].to_str().unwrap().starts_with("text/html"));
-    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
-    let html = String::from_utf8(bytes.to_vec()).unwrap();
-    assert!(html.contains("✅ Xác nhận thành công"));
-    assert!(html.contains("Email đã được xác minh. Bạn có thể đăng nhập."));
-
-    // user giờ verified — login không bị chặn EMAIL_NOT_VERIFIED
-    let (status, _body) = call(
-        &app,
-        "POST",
-        "/auth/login",
-        None,
-        Some(json!({"username": "extuser", "password": "cumatkhau1"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-
-    // /auth/reset-password thực: chèn reset token → đổi mật khẩu → token cũ login fail
-    sqlx::query(
-        "INSERT INTO password_resets (id, user_id, token, expires_at, used, created_at) \
-         VALUES ('pr00000000000001', ?, 'resettoken789', '2099-01-01T00:00:00+00:00', 0, '2026-01-01 00:00:00.000000')",
-    )
-    .bind(&user_row)
-    .execute(&ctx.pool)
-    .await
-    .unwrap();
-    let (_, pre_reset) = call(
-        &app,
-        "POST",
-        "/auth/login",
-        None,
-        Some(json!({"username": "extuser", "password": "cumatkhau1"})),
-    )
-    .await;
-    let old_refresh = pre_reset["refresh_token"].as_str().unwrap().to_owned();
-    let (status, body) = call(
-        &app,
-        "POST",
-        "/auth/reset-password",
-        None,
-        Some(json!({"token": "resettoken789", "new_password": "moimatkhau99"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["message"], "Dat lai mat khau thanh cong.");
-
-    // mật khẩu cũ không dùng được, mới dùng được; refresh token cũ bị thu hồi
+    // Đăng ký tự xác minh nên login ngay được.
     let (status, _) = call(
         &app,
         "POST",
@@ -873,25 +729,7 @@ async fn auth_ext_flow() {
         Some(json!({"username": "extuser", "password": "cumatkhau1"})),
     )
     .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, _) = call(
-        &app,
-        "POST",
-        "/auth/login",
-        None,
-        Some(json!({"username": "extuser", "password": "moimatkhau99"})),
-    )
-    .await;
     assert_eq!(status, StatusCode::OK);
-    let (status, _) = call(
-        &app,
-        "POST",
-        "/auth/refresh",
-        None,
-        Some(json!({"refresh_token": old_refresh})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
@@ -1207,151 +1045,6 @@ async fn confirm_draft_flow() {
 }
 
 #[tokio::test]
-async fn google_oauth_flow() {
-    // ---- Chưa cấu hình ----
-    let app = make_app().await;
-    let (status, body) = call(&app, "GET", "/auth/google/status", None, None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, json!({"enabled": false}));
-
-    let (status, body) = call(&app, "GET", "/auth/google/start", None, None).await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(body["error"]["code"], "OAUTH_UNAVAILABLE");
-    assert_eq!(body["error"]["message"], "Google OAuth is not configured.");
-
-    // exchange không check enabled — code rác → 400 INVALID_OAUTH_CODE
-    let (status, body) = call(
-        &app,
-        "POST",
-        "/auth/google/exchange",
-        None,
-        Some(json!({"code": "code-khong-ton-tai"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["error"]["code"], "INVALID_OAUTH_CODE");
-    assert_eq!(body["error"]["message"], "Google sign-in code is invalid or expired.");
-
-    // unlink khi chưa đăng nhập → 401; đã đăng nhập nhưng chưa link → 404
-    let (status, _) = call(&app, "DELETE", "/auth/google/unlink", None, None).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (_, reg) = call(
-        &app,
-        "POST",
-        "/auth/register",
-        None,
-        Some(json!({"username": "guser", "password": "secret123"})),
-    )
-    .await;
-    let token = reg["access_token"].as_str().unwrap();
-    let (status, body) = call(&app, "DELETE", "/auth/google/unlink", Some(token), None).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(body["error"]["code"], "OAUTH_NOT_LINKED");
-
-    // link/start chưa đăng nhập → 401
-    let (status, _) = call(&app, "GET", "/auth/google/link", None, None).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-
-    // callback thiếu query params → 422
-    let (status, body) = call(&app, "GET", "/auth/google/callback", None, None).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(
-        body["error"]["details"]["fields"],
-        json!([["query", "code"], ["query", "state"]])
-    );
-
-    // ---- Đã cấu hình (giả) ----
-    let ctx = make_ctx_opts(true).await;
-    let app2 = ctx.app.clone();
-    let (status, body) = call(&app2, "GET", "/auth/google/status", None, None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, json!({"enabled": true}));
-
-    // start → 307 redirect tới Google với state + nonce
-    let (status, _body, headers) = call_full(&app2, "GET", "/auth/google/start", None, None).await;
-    assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
-    let location = headers["location"].to_str().unwrap();
-    assert!(location.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"));
-    assert!(location.contains("client_id=test-client-id.apps.googleusercontent.com"));
-    assert!(location.contains("response_type=code"));
-    assert!(location.contains("scope=openid+email+profile"));
-    assert!(location.contains("access_type=online"));
-    assert!(location.contains("prompt=select_account"));
-    assert!(location.contains("state=ey"));
-
-    // link/start có đăng nhập → 307 (state chứa sub)
-    let (_, reg2) = call(
-        &app2,
-        "POST",
-        "/auth/register",
-        None,
-        Some(json!({"username": "glinker", "password": "secret123"})),
-    )
-    .await;
-    let token2 = reg2["access_token"].as_str().unwrap();
-    let (status, _b, headers2) = call_full(&app2, "GET", "/auth/google/link", Some(token2), None).await;
-    assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
-    assert!(headers2["location"].to_str().unwrap().contains("state=ey"));
-
-    // state rác ở callback → 400 INVALID_OAUTH_STATE (không đụng mạng)
-    let (status, body) = call(
-        &app2,
-        "GET",
-        "/auth/google/callback?code=abc&state=state-rac",
-        None,
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["error"]["code"], "INVALID_OAUTH_STATE");
-
-    // OAuth-only user: password hash 60 '!' + 1 account → không được unlink
-    let (status, _) = call(
-        &app2,
-        "POST",
-        "/auth/register",
-        None,
-        Some(json!({"username": "googleonly", "password": "secret123"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    // login LẤY TOKEN TRƯỚC khi ghi đè password hash thành google-only
-    let (_, reg3) = call(
-        &app2,
-        "POST",
-        "/auth/login",
-        None,
-        Some(json!({"username": "googleonly", "password": "secret123"})),
-    )
-    .await;
-    let token3 = reg3["access_token"].as_str().unwrap().to_owned();
-    sqlx::query("UPDATE users SET password_hash = '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!' WHERE username = 'googleonly'")
-        .execute(&ctx.pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO oauth_accounts (id, user_id, provider, provider_account_id, email, created_at) VALUES ('oa00000000000001', (SELECT id FROM users WHERE username='googleonly'), 'google', 'google-sub-1', 'go@t.dev', '2026-01-01 00:00:00.000000')")
-        .execute(&ctx.pool)
-        .await
-        .unwrap();
-    let (status, body) = call(&app2, "DELETE", "/auth/google/unlink", Some(&token3), None).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["error"]["code"], "LAST_LOGIN_METHOD");
-    assert_eq!(body["error"]["message"], "Cannot unlink the last login method.");
-
-    // user có mật khẩu thật + 1 account → unlink OK; lần 2 → 404
-    sqlx::query("INSERT INTO oauth_accounts (id, user_id, provider, provider_account_id, email, created_at) VALUES ('oa00000000000002', (SELECT id FROM users WHERE username='glinker'), 'google', 'google-sub-2', 'gl@t.dev', '2026-01-01 00:00:00.000000')")
-        .execute(&ctx.pool)
-        .await
-        .unwrap();
-    let (status, body) = call(&app2, "DELETE", "/auth/google/unlink", Some(token2), None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["message"], "Google account unlinked.");
-    let (status, body) = call(&app2, "DELETE", "/auth/google/unlink", Some(token2), None).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(body["error"]["code"], "OAUTH_NOT_LINKED");
-}
-
-#[tokio::test]
 async fn dev_reset_password_flow() {
     let ctx = make_ctx().await;
     let app = ctx.app.clone();
@@ -1423,22 +1116,16 @@ async fn dev_reset_password_flow() {
         jwt_secret: "prod-secret-dai-du-32-bytes-roi-day".into(),
         jwt_expiry_days: 7,
         open_registration: false,
-        auto_verify_email: false,
         cors_origins: vec!["https://quanhta.example.com".into()],
         database_path: "/tmp/prod-unused.db".into(), // không dùng trong test này
         port: 0,
-        smtp_host: String::new(),
-        smtp_port: 0,
-        smtp_user: String::new(),
-        smtp_pass: String::new(),
-        email_from: String::new(),
         app_url: String::new(),
         rate_limit_auth_login: "5:60".into(),
         rate_limit_auth_register: "3:60".into(),
         rate_limit_auth_resend: "3:300".into(),
-        google_oauth_client_id: String::new(),
-        google_oauth_client_secret: String::new(),
-        google_oauth_redirect_uri: String::new(),
+        rate_limit_auth_forgot: "3:3600".into(),
+        reset_code_mode: "email".into(),
+        rate_limit_trusted_proxies: vec![],
         dev_password_reset: false,
     };
     let prod_app = build_router(AppState {
@@ -1446,9 +1133,6 @@ async fn dev_reset_password_flow() {
         settings: prod_settings,
         http: reqwest::Client::new(),
         limiter: std::sync::Arc::new(quanh_ta_backend::rate_limit::RateLimiter::default()),
-        oauth_states: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
-        oauth_exchanges: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
-        dev_reset_codes: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
     });
     let (status, _) = call(
         &prod_app,
@@ -1470,22 +1154,16 @@ async fn dev_reset_password_rejected_in_production() {
         jwt_secret: "prod-secret-dai-du-32-bytes-roi-day".into(),
         jwt_expiry_days: 7,
         open_registration: false,
-        auto_verify_email: false,
         cors_origins: vec!["https://quanhta.example.com".into()],
         database_path: "/tmp/prod-optin-unused.db".into(),
         port: 0,
-        smtp_host: String::new(),
-        smtp_port: 0,
-        smtp_user: String::new(),
-        smtp_pass: String::new(),
-        email_from: String::new(),
         app_url: String::new(),
         rate_limit_auth_login: "5:60".into(),
         rate_limit_auth_register: "3:60".into(),
         rate_limit_auth_resend: "3:300".into(),
-        google_oauth_client_id: String::new(),
-        google_oauth_client_secret: String::new(),
-        google_oauth_redirect_uri: String::new(),
+        rate_limit_auth_forgot: "3:3600".into(),
+        reset_code_mode: "email".into(),
+        rate_limit_trusted_proxies: vec![],
         dev_password_reset: true,
     };
     let err = settings
@@ -1496,159 +1174,6 @@ async fn dev_reset_password_rejected_in_production() {
     // Tắt cờ → cấu hình production hợp lệ trở lại.
     settings.dev_password_reset = false;
     assert!(settings.ensure_production_readiness().is_ok());
-}
-
-#[tokio::test]
-async fn dev_reset_otp_flow() {
-    let ctx = make_ctx().await;
-    let app = ctx.app.clone();
-    let (_, reg) = call(
-        &app,
-        "POST",
-        "/auth/register",
-        None,
-        Some(json!({"username": "otpuser", "password": "cu-123456", "email": "otp@t.dev"})),
-    )
-    .await;
-    let old_refresh = reg["refresh_token"].as_str().unwrap().to_owned();
-
-    // Bước 1: request mã OTP
-    // Test env không có SMTP → request trả 502 EMAIL_SEND_FAILED nhưng code vẫn
-    // đã lưu trong store (insert trước khi gửi mail) — chấp nhận cả hai trường hợp.
-    let (status, _body) = call(
-        &app,
-        "POST",
-        "/auth/dev-reset-password/request",
-        None,
-        Some(json!({"username": "otpuser"})),
-    )
-    .await;
-    assert!(
-        status == StatusCode::OK || status == StatusCode::BAD_GATEWAY,
-        "request status {status}"
-    );
-    let code = ctx
-        .state
-        .dev_reset_codes
-        .lock()
-        .unwrap()
-        .get("otpuser")
-        .unwrap()
-        .0
-        .clone();
-    assert_eq!(code.len(), 6);
-
-    // Sai code → 400 INVALID_RESET_CODE
-    let (status, body) = call(
-        &app,
-        "POST",
-        "/auth/dev-reset-password/confirm",
-        None,
-        Some(json!({"username": "otpuser", "code": "000000", "new_password": "moi-123456"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["error"]["code"], "INVALID_RESET_CODE");
-
-    // Đúng code → 200; code single-use (confirm lần nữa → 400)
-    let (status, body) = call(
-        &app,
-        "POST",
-        "/auth/dev-reset-password/confirm",
-        None,
-        Some(json!({"username": "otpuser", "code": &code, "new_password": "moi-123456"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["message"], "Dat lai mat khau thanh cong.");
-    let (status, _) = call(
-        &app,
-        "POST",
-        "/auth/dev-reset-password/confirm",
-        None,
-        Some(json!({"username": "otpuser", "code": &code, "new_password": "khac-9999"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-
-    // Mật khẩu mới vào được, cũ chết, refresh cũ thu hồi
-    let (status, _) = call(
-        &app,
-        "POST",
-        "/auth/login",
-        None,
-        Some(json!({"username": "otpuser", "password": "cu-123456"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, _) = call(
-        &app,
-        "POST",
-        "/auth/login",
-        None,
-        Some(json!({"username": "otpuser", "password": "moi-123456"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, _) = call(
-        &app,
-        "POST",
-        "/auth/refresh",
-        None,
-        Some(json!({"refresh_token": old_refresh})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-}
-
-#[tokio::test]
-async fn tolerant_username_login_and_reset() {
-    let ctx = make_ctx().await;
-    let app = ctx.app.clone();
-    // User có dấu: "Khánh"
-    let (status, _) = call(
-        &app,
-        "POST",
-        "/auth/register",
-        None,
-        Some(json!({"username": "Khánh", "password": "cu-123456"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-
-    // Login gõ "khanh" (thường, không dấu) vẫn ra "Khánh"
-    let (status, _) = call(
-        &app,
-        "POST",
-        "/auth/login",
-        None,
-        Some(json!({"username": "khanh", "password": "cu-123456"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-
-    // Dev reset gõ "khanh" không dấu → đặt lại cho "Khánh"
-    let (status, body) = call(
-        &app,
-        "POST",
-        "/auth/dev-reset-password",
-        None,
-        Some(json!({"username": "khanh", "new_password": "moi-999999"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["message"], "Dat lai mat khau thanh cong.");
-
-    // Login bằng mật khẩu mới, vẫn gõ "khanh"
-    let (status, _) = call(
-        &app,
-        "POST",
-        "/auth/login",
-        None,
-        Some(json!({"username": "khanh", "password": "moi-999999"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]

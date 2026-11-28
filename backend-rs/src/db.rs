@@ -31,7 +31,7 @@ pub async fn ping(pool: &Pool) -> bool {
     sqlx::query("SELECT 1").execute(pool).await.is_ok()
 }
 
-const TABLE_DDL: [&str; 8] = [
+const TABLE_DDL: [&str; 9] = [
     r#"CREATE TABLE IF NOT EXISTS users (
 	id VARCHAR NOT NULL,
 	username VARCHAR(64) NOT NULL,
@@ -121,6 +121,18 @@ const TABLE_DDL: [&str; 8] = [
 	note VARCHAR(200) NOT NULL,
 	created_at DATETIME NOT NULL,
 	PRIMARY KEY (id),
+	FOREIGN KEY(user_id) REFERENCES users (id)
+)"#,
+    r#"CREATE TABLE IF NOT EXISTS linked_bank_accounts (
+	id VARCHAR NOT NULL,
+	user_id VARCHAR NOT NULL,
+	bank_bin VARCHAR(6) NOT NULL,
+	account VARCHAR(19) NOT NULL,
+	account_name VARCHAR(64) NOT NULL,
+	bank_app_id VARCHAR(32) NOT NULL,
+	updated_at DATETIME NOT NULL,
+	PRIMARY KEY (id),
+	UNIQUE (user_id),
 	FOREIGN KEY(user_id) REFERENCES users (id)
 )"#,
 ];
