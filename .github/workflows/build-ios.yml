@@ -65,21 +65,23 @@ jobs:
           cd ios/App
           if [ "$HAS_CERT" = "true" ]; then
             xcodebuild -project App.xcodeproj -target App -configuration Release \
-              -sdk iphoneos -derivedDataPath "$RUNNER_TEMP/dd" \
+              -sdk iphoneos SYMROOT="$RUNNER_TEMP/dd" \
               CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" \
               PROVISIONING_PROFILE_SPECIFIER="$PROVISIONING_PROFILE" \
               CODE_SIGNING_ALLOWED=YES
           else
             xcodebuild -project App.xcodeproj -target App -configuration Release \
-              -sdk iphoneos -derivedDataPath "$RUNNER_TEMP/dd" \
+              -sdk iphoneos SYMROOT="$RUNNER_TEMP/dd" \
               CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
           fi
 
       - name: Đóng gói IPA
         run: |
-          APP=$(find "$RUNNER_TEMP/dd/Build/Products/Release-iphoneos" -maxdepth 1 -name "*.app" | head -1)
+          # SYMROOT đặt thẳng vào $RUNNER_TEMP/dd nên .app nằm ở dd/Release-iphoneos.
+          # Dùng find để không phụ thuộc cấu trúc con bên trong.
+          APP=$(find "$RUNNER_TEMP/dd" -maxdepth 4 -type d -name "*.app" | head -1)
           echo "App bundle: $APP"
-          test -n "$APP" || { echo "Không tìm thấy .app"; exit 1; }
+          test -n "$APP" || { echo "Không tìm thấy .app"; find "$RUNNER_TEMP/dd" -maxdepth 3 | head -30; exit 1; }
           mkdir -p "$RUNNER_TEMP/export/Payload"
           cp -R "$APP" "$RUNNER_TEMP/export/Payload/"
           cd "$RUNNER_TEMP/export" && zip -qry QuanhTa.ipa Payload
