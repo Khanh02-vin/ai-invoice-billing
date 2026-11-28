@@ -47,3 +47,4 @@ frontend/ios/capacitor-cordova-ios-plugins/sources/
 frontend/android/keystore.properties
 # Ảnh QR sinh ra để kiểm chứng — artifact tạm, không phải mã nguồn
 
+dist-ipa/

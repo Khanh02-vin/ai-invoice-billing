@@ -51,6 +51,44 @@
 	<string>Ghi vị trí nơi bạn đã chi tiêu để ghim lên bản đồ.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Chọn ảnh biên lai có sẵn trong thư viện ảnh.</string>
+	<!-- canOpenURL chỉ trả về true cho scheme khai ở đây; thiếu là nút "Mở app
+	     ngân hàng" không mở được trên iOS. Danh sách khớp BANK_APPS ở banks.js. -->
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>abbankmobile</string>
+		<string>acbmobile</string>
+		<string>agribankmobile</string>
+		<string>baovietbank</string>
+		<string>bidvsmartbanking</string>
+		<string>cbbank</string>
+		<string>eximbankmobile</string>
+		<string>hdbankmobile</string>
+		<string>hlbankmobile</string>
+		<string>indovinabank</string>
+		<string>kienlongbank</string>
+		<string>lpbank</string>
+		<string>mbmobile</string>
+		<string>msbmobile</string>
+		<string>namabank</string>
+		<string>ocbmobile</string>
+		<string>pgbankmobile</string>
+		<string>sacombankpay</string>
+		<string>saigonbank</string>
+		<string>scbmobile</string>
+		<string>seabank</string>
+		<string>shbmobile</string>
+		<string>techcombankmobile</string>
+		<string>tpbankmobile</string>
+		<string>uobmighty</string>
+		<string>vcbdigibank</string>
+		<string>vibdigi</string>
+		<string>vietabankmobile</string>
+		<string>vietbank</string>
+		<string>vietcapital</string>
+		<string>vietinbankipay</string>
+		<string>vpbankneo</string>
+		<string>wooribank</string>
+	</array>
 	<key>UIMainStoryboardFile</key>
 	<string>Main</string>
 	<key>UIRequiredDeviceCapabilities</key>

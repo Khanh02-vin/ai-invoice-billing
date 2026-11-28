@@ -6,6 +6,7 @@ import { qrSvg } from "./qrSvg";
 import { buildVietQrPayload } from "./vietqrPayload";
 import { parseQrText } from "./lib/qrParse";
 import { cancelReminder, scheduleReminder } from "./lib/notify";
+import { copyForTransfer, openBankApp, onReturnToApp } from "./lib/bankLaunch";
 import { attachReceipt, confirmPending } from "./lib/repo";
 import * as db from "./store/localDb";
 
@@ -84,12 +85,7 @@ function PayBlock({ result, fallbackResult, onOpenBank, draftBusy }) {
           </div>
 
           <details className="pay-more" open>
-            <summary>Quét mã bằng app ngân hàng, hoặc chép số tài khoản</summary>
-            <div className="pay-line">
-              <button type="button" className="link-button" onClick={() => copy(effective.account)}>
-                📋 Chép số tài khoản {effective.account}
-              </button>
-            </div>
+            <summary>Mở app ngân hàng để chuyển khoản</summary>
             <p className="pay-line">
               Mã QR tạo ngay trên máy, có sẵn số tiền — mở app ngân hàng và quét là
               chuyển đúng người, đúng số tiền.
@@ -101,11 +97,12 @@ function PayBlock({ result, fallbackResult, onOpenBank, draftBusy }) {
                 onClick={() => onOpenBank(effective)}
                 disabled={draftBusy}
               >
-                {draftBusy ? "Đang lưu giao dịch tạm…" : "Đã mở app — lưu giao dịch tạm"}
+                {draftBusy ? "Đang mở app ngân hàng…" : "🏦 Mở app ngân hàng"}
               </button>
             ) : null}
             <p className="pay-line">
-              Sau khi chuyển, quay lại bấm "Đã chuyển" để ghim lên bản đồ chi tiêu.
+              Bấm một lần: app lưu giao dịch chờ, hẹn nhắc chụp biên lai, rồi mở app
+              ngân hàng. Số tài khoản và số tiền cũng được chép sẵn vào bộ nhớ tạm.
             </p>
           </details>
         </>
@@ -170,9 +167,9 @@ export default function ScanView({ onUse, coords, onChanged }) {
   useEffect(() => { loadDrafts(); }, [loadDrafts]);
 
   // Quay lại app: huỷ thông báo đã hẹn (không cần nhắc nữa) và mở lại phiên chờ.
+  // Native dùng appStateChange (visibilitychange không đáng tin trong WebView).
   useEffect(() => {
-    function onVisible() {
-      if (document.visibilityState !== "visible") return;
+    return onReturnToApp(() => {
       cancelReminder();
       db.listPending()
         .then((rows) => {
@@ -183,9 +180,7 @@ export default function ScanView({ onUse, coords, onChanged }) {
           }
         })
         .catch(() => {});
-    }
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
+    });
   }, []);
 
   readRef.current = async (text) => {
@@ -307,9 +302,13 @@ export default function ScanView({ onUse, coords, onChanged }) {
   // Bấm "lưu & nhắc tôi": ghi phiên chờ + HẸN thông báo NGAY, đồng bộ, trước khi
   // người dùng rời app. Không chờ appStateChange — OS có thể đóng băng app trước
   // khi kịp hẹn.
-  async function createDraftBeforeOpen(effective) {
+  // Một chạm: lưu pending + GPS → hẹn thông báo → chép clipboard → mở app ngân hàng.
+  // Thứ tự quan trọng: hẹn thông báo phải xong TRƯỚC khi rời app, vì OS có thể
+  // đóng băng app ngay sau khi chuyển sang app khác.
+  async function openBankOneTap(effective) {
     setDraftBusy(true);
     setDraftMsg("");
+    setError("");
     try {
       const pos = scanPos || (coords?.exact ? { lat: coords.lat, lon: coords.lon } : await getPosition());
       const delay = (await db.getSetting("notif_delay", 60)) ?? 60;
@@ -327,14 +326,32 @@ export default function ScanView({ onUse, coords, onChanged }) {
         created_at: Date.now(),
       };
       await db.putPending(pending);
-      const scheduled =
-        delay > 0 ? await scheduleReminder(pending, delay) : false;
-      setDraftMsg(
-        scheduled
-          ? `Đã lưu. Sau ${delay}s app sẽ nhắc chụp biên lai — chuyển khoản xong cứ làm theo thông báo.`
-          : "Đã lưu giao dịch chờ. Sau khi chuyển xong, quay lại bấm “Đã chuyển”.",
-      );
+      const scheduled = delay > 0 ? await scheduleReminder(pending, delay) : false;
+      const copied = await copyForTransfer({
+        account: effective.account,
+        amount: effective.amount,
+      });
+
+      // Chỉ mở app khi pending + thông báo đã sẵn sàng — nếu lỗi ở trên thì vẫn
+      // ở lại đây để người dùng thấy thông báo lỗi.
       loadDrafts();
+      const launch = await openBankApp(effective.bank_bin);
+      if (launch.opened) {
+        setDraftMsg("Đã mở app ngân hàng. Quay lại đây khi chuyển xong để chụp biên lai.");
+      } else {
+        setReturnDraft(pending);
+        setDraftMsg(
+          [
+            launch.reason === "unknown-bank"
+              ? "Chưa biết app ngân hàng này — mở tay giúp mình."
+              : "Không mở được app ngân hàng — mở tay giúp mình.",
+            copied ? "Số tài khoản và số tiền đã chép sẵn." : "",
+            scheduled ? `App sẽ nhắc chụp biên lai sau ${delay}s.` : "",
+          ]
+            .filter(Boolean)
+            .join(" "),
+        );
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -495,7 +512,7 @@ export default function ScanView({ onUse, coords, onChanged }) {
               <PayBlock
                 result={result.amount ? result : null}
                 fallbackResult={result}
-                onOpenBank={createDraftBeforeOpen}
+                onOpenBank={openBankOneTap}
                 draftBusy={draftBusy}
               />
             ) : null}
@@ -552,11 +569,10 @@ export default function ScanView({ onUse, coords, onChanged }) {
               được lưu ngay trong app.
             </p>
             <label className="btn-primary btn-block" aria-busy={popupBusy}>
-              {popupBusy ? "Đang lưu…" : "📷 Chụp ảnh biên lai & lưu"}
+              {popupBusy ? "Đang lưu…" : "📷 Chụp / chọn ảnh biên lai"}
               <input
                 type="file"
                 accept="image/*"
-                capture="environment"
                 className="sr-only"
                 disabled={popupBusy}
                 onChange={async (event) => {

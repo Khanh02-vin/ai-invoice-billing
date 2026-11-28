@@ -403,7 +403,6 @@ export default function History({ coords, draft, onScan, onChanged }) {
       <input
         type="file"
         accept="image/*"
-        capture="environment"
         hidden
         ref={photoInputRef}
         onChange={onReceiptFile}

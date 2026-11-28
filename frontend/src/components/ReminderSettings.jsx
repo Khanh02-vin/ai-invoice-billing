@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { DELAY_OPTIONS, DEFAULT_DELAY, ensurePermission } from "../lib/notify";
+import { DELAY_OPTIONS, DEFAULT_DELAY } from "../lib/notify";
 import * as db from "../store/localDb";
 
 /** Chọn sau bao lâu thì app nhắc chụp biên lai kể từ lúc bấm "mở app ngân hàng". */
@@ -14,12 +14,13 @@ export default function ReminderSettings() {
   async function choose(value) {
     setDelay(value);
     await db.setSetting("notif_delay", value);
-    if (value > 0) {
-      const ok = await ensurePermission();
-      setNotice(ok ? "" : "Chưa được cấp quyền thông báo — vào Cài đặt máy để bật.");
-    } else {
-      setNotice("Đã tắt nhắc nhở. Bạn vẫn tự mở app để ghi chi tiêu.");
-    }
+    // Không xin quyền ở đây: quyền thông báo chỉ được hỏi ở lần bấm "Mở app
+    // ngân hàng" đầu tiên, để không bật popup khi người dùng chưa cần.
+    setNotice(
+      value > 0
+        ? "Lần đầu bấm “Mở app ngân hàng”, app sẽ hỏi quyền thông báo."
+        : "Đã tắt nhắc nhở. Bạn vẫn tự mở app để ghi chi tiêu.",
+    );
   }
 
   return (

@@ -3,6 +3,78 @@
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.location" android:required="false" />
+
+    <!-- Android 11+ chặn canOpenUrl cho app khác nếu không khai ở đây.
+         Danh sách khớp BANK_APPS ở src/banks.js. -->
+    <queries>
+        <package android:name="com.VCB" />
+        <package android:name="com.abbank.mobile" />
+        <package android:name="com.acb.acbmobile" />
+        <package android:name="com.baovietbank.mobile" />
+        <package android:name="com.cbbank.mobile" />
+        <package android:name="com.eximbank.mobile" />
+        <package android:name="com.hdbank.mobilebanking" />
+        <package android:name="com.hlbank.mobile" />
+        <package android:name="com.indovinabank.mobile" />
+        <package android:name="com.kienlongbank.mobile" />
+        <package android:name="com.lpbank.mobile" />
+        <package android:name="com.mbmobile" />
+        <package android:name="com.namabank.mobile" />
+        <package android:name="com.ocb.ocbmobile" />
+        <package android:name="com.pgbank.mobile" />
+        <package android:name="com.sacombank.sacombankpay" />
+        <package android:name="com.saigonbank.mobile" />
+        <package android:name="com.scb.mobile" />
+        <package android:name="com.seabank.mobile" />
+        <package android:name="com.tpb.tpbankmobile" />
+        <package android:name="com.uob.mightyvn" />
+        <package android:name="com.vib.vibdigi" />
+        <package android:name="com.vietabank.mobile" />
+        <package android:name="com.vietbank.mobile" />
+        <package android:name="com.vietcapitalbank.mobile" />
+        <package android:name="com.vnpay.agribankmobile" />
+        <package android:name="com.vnpay.bidvsmartbanking" />
+        <package android:name="com.wooribank.mobile" />
+        <package android:name="vn.com.msb.msbmobile" />
+        <package android:name="vn.com.techcombank.mobile" />
+        <package android:name="vn.shb.shbmobile" />
+        <package android:name="vn.vietinbank.ipay" />
+        <package android:name="vn.vpbank.neo" />
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="abbankmobile" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="acbmobile" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="agribankmobile" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="baovietbank" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="bidvsmartbanking" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="cbbank" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="eximbankmobile" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="hdbankmobile" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="hlbankmobile" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="indovinabank" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="kienlongbank" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="lpbank" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="mbmobile" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="msbmobile" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="namabank" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="ocbmobile" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="pgbankmobile" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="sacombankpay" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="saigonbank" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="scbmobile" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="seabank" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="shbmobile" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="techcombankmobile" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="tpbankmobile" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="uobmighty" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="vcbdigibank" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="vibdigi" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="vietabankmobile" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="vietbank" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="vietcapital" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="vietinbankipay" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="vpbankneo" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="wooribank" /></intent>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
