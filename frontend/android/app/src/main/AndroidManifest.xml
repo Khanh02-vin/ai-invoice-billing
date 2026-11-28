@@ -43,4 +43,6 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Android 13+ bắt buộc có quyền này mới hiện được thông báo nhắc chụp biên lai -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 </manifest>

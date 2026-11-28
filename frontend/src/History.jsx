@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { api, compressImage, fmtVnd, getToken, API_BASE, SPEND_LABEL } from "./api";
+import { compressImage, dataUrlToBlob, fmtVnd, SPEND_LABEL } from "./api";
 import { CATEGORY_LABELS, categoryLabel, openTiktok, tiktokSearchUrl } from "./labels";
+import { normalizeName } from "./lib/geo";
+import { attachReceipt, createSpend, listSpendPayloads } from "./lib/repo";
+import * as db from "./store/localDb";
 
 const EMPTY_FORM = {
   query: "",
@@ -60,8 +63,8 @@ export default function History({ coords, draft, onScan, onChanged }) {
 
   function reload() {
     setLoading(true);
-    api("/spends")
-      .then((data) => setSpends(data.spends || []))
+    listSpendPayloads()
+      .then((rows) => setSpends(rows))
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
   }
@@ -80,26 +83,27 @@ export default function History({ coords, draft, onScan, onChanged }) {
     }
   }, [draft]);
 
+  // Gợi ý địa điểm đã lưu trên máy — không gọi mạng.
   useEffect(() => {
     const query = form.query.trim();
     if (form.placeId || query.length < 2) {
       setSuggestions([]);
       return;
     }
+    const needle = normalizeName(query);
     let active = true;
-    const params = new URLSearchParams({ q: query });
-    if (coords.exact) {
-      params.set("lat", coords.lat);
-      params.set("lon", coords.lon);
-      params.set("radius_m", "20000");
-    }
     const timer = setTimeout(() => {
-      api(`/places?${params}`)
-        .then((data) => { if (active) setSuggestions((data.places || []).slice(0, 5)); })
+      db.listPlaces()
+        .then((places) => {
+          if (!active) return;
+          setSuggestions(
+            places.filter((p) => String(p.normalized_name || "").includes(needle)).slice(0, 5),
+          );
+        })
         .catch(() => { if (active) setSuggestions([]); });
     }, 250);
     return () => { active = false; clearTimeout(timer); };
-  }, [form.query, form.placeId, coords]);
+  }, [form.query, form.placeId]);
 
   function update(field, value) {
     setForm((current) => {
@@ -144,29 +148,16 @@ export default function History({ coords, draft, onScan, onChanged }) {
 
     setBusy(true);
     try {
-      let placeId = form.placeId;
-      if (!placeId) {
-        const created = await api("/places", {
-          method: "POST",
-          body: JSON.stringify({
-            name: form.query.trim(),
-            category: form.category,
-            address: form.address.trim(),
-            lat: form.lat ?? (coords.exact ? coords.lat : null),
-            lon: form.lon ?? (coords.exact ? coords.lon : null),
-          }),
-        });
-        placeId = created.place.id;
-      }
-
-      await api("/spends", {
-        method: "POST",
-        body: JSON.stringify({
-          place_id: placeId,
-          amount,
-          party_size: party,
-          note: form.note.trim(),
-        }),
+      await createSpend({
+        placeName: form.query.trim(),
+        category: form.category,
+        address: form.address.trim(),
+        lat: form.lat ?? (coords.exact ? coords.lat : null),
+        lon: form.lon ?? (coords.exact ? coords.lon : null),
+        placeId: form.placeId || undefined,
+        amount,
+        partySize: party,
+        note: form.note.trim(),
       });
 
       setForm(EMPTY_FORM);
@@ -194,10 +185,7 @@ export default function History({ coords, draft, onScan, onChanged }) {
     setError("");
     try {
       const dataUrl = await compressImage(file);
-      await api(`/spends/${photoTarget}/receipt`, {
-        method: "POST",
-        body: JSON.stringify({ image: dataUrl }),
-      });
+      await attachReceipt(photoTarget, dataUrlToBlob(dataUrl));
       setMessage("Đã lưu ảnh biên lai cho giao dịch.");
       reload();
     } catch (err) {
@@ -211,12 +199,12 @@ export default function History({ coords, draft, onScan, onChanged }) {
   async function viewReceiptImage(spend) {
     setError("");
     try {
-      const token = getToken();
-      const img = await fetch(`${API_BASE}/spends/${spend.id}/receipt`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const blob = await img.blob();
-      const url = URL.createObjectURL(blob);
+      const row = await db.getSpend(spend.id);
+      if (!row?.receipt_blob) {
+        setError("Giao dịch này chưa có ảnh biên lai.");
+        return;
+      }
+      const url = URL.createObjectURL(row.receipt_blob);
       setViewReceipt(url);
     } catch (err) {
       setError(err.message);
@@ -227,7 +215,7 @@ export default function History({ coords, draft, onScan, onChanged }) {
     if (!window.confirm(`Xoá lần chi ${fmtVnd(spend.amount)} tại ${spend.place_name}?`)) return;
     setError("");
     try {
-      await api(`/spends/${spend.id}`, { method: "DELETE" });
+      await db.deleteSpend(spend.id);
       reload();
       if (onChanged) onChanged();
     } catch (err) {
@@ -371,7 +359,7 @@ export default function History({ coords, draft, onScan, onChanged }) {
                     ) : (
                       "Địa điểm đã xoá"
                     )}
-                    {spend.receipt ? (
+                    {spend.has_receipt ? (
                       <span className="receipt-badge" title="Có ảnh biên lai chuyển khoản">
                         {" 📸"}
                       </span>
@@ -392,11 +380,11 @@ export default function History({ coords, draft, onScan, onChanged }) {
                   <button
                     type="button"
                     className="btn-ghost btn-small"
-                    onClick={() => (spend.receipt ? viewReceiptImage(spend) : addReceipt(spend))}
+                    onClick={() => (spend.has_receipt ? viewReceiptImage(spend) : addReceipt(spend))}
                     disabled={photoBusy}
-                    title={spend.receipt ? "Xem ảnh biên lai" : "Chụp thêm ảnh biên lai"}
+                    title={spend.has_receipt ? "Xem ảnh biên lai" : "Chụp thêm ảnh biên lai"}
                   >
-                    {spend.receipt ? "📸 Xem" : "📸 Biên lai"}
+                    {spend.has_receipt ? "📸 Xem" : "📸 Biên lai"}
                   </button>
                   <button
                     type="button"

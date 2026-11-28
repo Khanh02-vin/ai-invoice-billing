@@ -45,6 +45,12 @@
 	</dict>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Chụp ảnh biên lai chuyển khoản để lưu lại trong app.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Ghi vị trí nơi bạn đã chi tiêu để ghim lên bản đồ.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Chọn ảnh biên lai có sẵn trong thư viện ảnh.</string>
 	<key>UIMainStoryboardFile</key>
 	<string>Main</string>
 	<key>UIRequiredDeviceCapabilities</key>

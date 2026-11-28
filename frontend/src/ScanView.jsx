@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, fmtVnd } from "./api";
+import { compressImage, dataUrlToBlob, fmtVnd } from "./api";
 import { bankName } from "./banks";
 import { hasNativeDetector, makeDetector, scanImageFile, scanVideoFrame } from "./qrScan";
 import { qrSvg } from "./qrSvg";
 import { buildVietQrPayload } from "./vietqrPayload";
+import { parseQrText } from "./lib/qrParse";
+import { cancelReminder, scheduleReminder } from "./lib/notify";
+import { attachReceipt, confirmPending } from "./lib/repo";
+import * as db from "./store/localDb";
 
 function getPosition() {
   return new Promise((resolve) => {
@@ -160,23 +164,21 @@ export default function ScanView({ onUse, coords, onChanged }) {
   const [popupBusy, setPopupBusy] = useState(false);
 
   const loadDrafts = useCallback(() => {
-    api("/spends/drafts").then((d) => setDrafts(d.drafts || [])).catch(() => {});
+    db.listPending().then((rows) => setDrafts(rows)).catch(() => {});
   }, []);
 
   useEffect(() => { loadDrafts(); }, [loadDrafts]);
 
-  // Quay lại từ app ngân hàng: tải lại danh sách tạm và nhắc xác nhận, để số tiền
-  // và toạ độ đã lưu không bị bỏ quên.
+  // Quay lại app: huỷ thông báo đã hẹn (không cần nhắc nữa) và mở lại phiên chờ.
   useEffect(() => {
     function onVisible() {
       if (document.visibilityState !== "visible") return;
-      api("/spends/drafts")
-        .then((d) => {
-          const rows = d.drafts || [];
+      cancelReminder();
+      db.listPending()
+        .then((rows) => {
           setDrafts(rows);
           if (rows.length) {
-            setDraftMsg("Đã chuyển khoản xong? Bấm “Đã chuyển” để ghi chi tiêu vào bản đồ.");
-            // Bước 3 của luồng: quay lại từ app ngân hàng → popup xác nhận
+            setDraftMsg("Đã chuyển khoản xong? Bấm “Đã chuyển” để ghi chi tiêu.");
             setReturnDraft((cur) => cur || rows[0]);
           }
         })
@@ -192,7 +194,7 @@ export default function ScanView({ onUse, coords, onChanged }) {
     try {
       const pos = coords?.exact ? { lat: coords.lat, lon: coords.lon } : await getPosition();
       setScanPos(pos);
-      setResult(await api("/spends/parse-qr", { method: "POST", body: JSON.stringify({ text }) }));
+      setResult(parseQrText(text));
       setStatus("");
     } catch (err) {
       setError(err.message);
@@ -302,24 +304,36 @@ export default function ScanView({ onUse, coords, onChanged }) {
     setAttempt((value) => value + 1);
   }
 
+  // Bấm "lưu & nhắc tôi": ghi phiên chờ + HẸN thông báo NGAY, đồng bộ, trước khi
+  // người dùng rời app. Không chờ appStateChange — OS có thể đóng băng app trước
+  // khi kịp hẹn.
   async function createDraftBeforeOpen(effective) {
     setDraftBusy(true);
     setDraftMsg("");
     try {
       const pos = scanPos || (coords?.exact ? { lat: coords.lat, lon: coords.lon } : await getPosition());
-      await api("/spends/drafts", {
-        method: "POST",
-        body: JSON.stringify({
-          amount: effective.amount,
-          party_size: effective.party_size || 1,
-          merchant_name: effective.merchant_name || "",
-          bank_bin: effective.bank_bin || "",
-          account: effective.account || "",
-          lat: pos?.lat ?? null,
-          lon: pos?.lon ?? null,
-        }),
-      });
-      setDraftMsg("Đã lưu giao dịch tạm. Sau khi chuyển xong, quay lại bấm “Đã chuyển”.");
+      const delay = (await db.getSetting("notif_delay", 60)) ?? 60;
+      const pending = {
+        id: db.newId(),
+        amount: effective.amount,
+        party_size: effective.party_size || 1,
+        merchant_name: effective.merchant_name || "",
+        bank_bin: effective.bank_bin || "",
+        account: effective.account || "",
+        lat: pos?.lat ?? null,
+        lon: pos?.lon ?? null,
+        note: "",
+        scheduled_at: delay > 0 ? Date.now() + delay * 1000 : null,
+        created_at: Date.now(),
+      };
+      await db.putPending(pending);
+      const scheduled =
+        delay > 0 ? await scheduleReminder(pending, delay) : false;
+      setDraftMsg(
+        scheduled
+          ? `Đã lưu. Sau ${delay}s app sẽ nhắc chụp biên lai — chuyển khoản xong cứ làm theo thông báo.`
+          : "Đã lưu giao dịch chờ. Sau khi chuyển xong, quay lại bấm “Đã chuyển”.",
+      );
       loadDrafts();
     } catch (err) {
       setError(err.message);
@@ -332,11 +346,10 @@ export default function ScanView({ onUse, coords, onChanged }) {
     setError("");
     setDraftMsg("");
     try {
-      await api(`/spends/drafts/${d.id}/confirm`, {
-        method: "POST",
-        body: JSON.stringify({ category: "restaurant", place_name: d.merchant_name || undefined }),
-      });
+      await cancelReminder();
+      await confirmPending(d.id, { category: "restaurant", placeName: d.merchant_name || undefined });
       setDraftMsg("Đã ghi chi tiêu và ghim địa điểm.");
+      setReturnDraft(null);
       loadDrafts();
       if (onChanged) onChanged();
     } catch (err) {
@@ -399,21 +412,16 @@ export default function ScanView({ onUse, coords, onChanged }) {
     setError("");
     try {
       const evidence = photoDataUrl || (await makeAutoReceipt(d));
-      const res = await api(`/spends/drafts/${d.id}/confirm`, {
-        method: "POST",
-        body: JSON.stringify({ category: "restaurant", place_name: d.merchant_name || undefined }),
+      await cancelReminder();
+      const spend = await confirmPending(d.id, {
+        category: "restaurant",
+        placeName: d.merchant_name || undefined,
       });
-      const spendId = res.spend?.id;
-      if (spendId) {
-        await api(`/spends/${spendId}/receipt`, {
-          method: "POST",
-          body: JSON.stringify({ image: evidence }),
-        });
-      }
+      if (spend?.id) await attachReceipt(spend.id, dataUrlToBlob(evidence));
       setDraftMsg(
         photoDataUrl
-          ? "Đã lưu giao dịch kèm ảnh biên lai và ghim địa điểm trên bản đồ."
-          : "Đã lưu giao dịch kèm hóa đơn tự động và ghim địa điểm trên bản đồ."
+          ? "Đã lưu giao dịch kèm ảnh biên lai và ghim địa điểm."
+          : "Đã lưu giao dịch kèm hoá đơn tự động và ghim địa điểm.",
       );
       setReturnDraft(null);
       loadDrafts();
@@ -427,7 +435,12 @@ export default function ScanView({ onUse, coords, onChanged }) {
   }
 
   async function deleteDraft(id) {
-    try { await api(`/spends/drafts/${id}`, { method: "DELETE" }); loadDrafts(); } catch (err) { setError(err.message); }
+    try {
+      await db.deletePending(id);
+      const left = await db.listPending();
+      if (!left.length) await cancelReminder();
+      loadDrafts();
+    } catch (err) { setError(err.message); }
   }
 
   return (
@@ -535,29 +548,51 @@ export default function ScanView({ onUse, coords, onChanged }) {
               {returnDraft.account ? ` · tới ${returnDraft.account}` : ""}
             </p>
             <p className="pay-line">
-              Ấn xác nhận: app chụp lại màn hình giao dịch (ngân hàng, số tiền, toạ độ,
-              thời gian) làm bằng chứng đối chiếu — hoàn tất ghi chi tiêu ngay.
+              Bấm nút bên dưới để chụp ảnh giao dịch — ảnh, số tiền và vị trí lúc quét
+              được lưu ngay trong app.
             </p>
+            <label className="btn-primary btn-block" aria-busy={popupBusy}>
+              {popupBusy ? "Đang lưu…" : "📷 Chụp ảnh biên lai & lưu"}
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="sr-only"
+                disabled={popupBusy}
+                onChange={async (event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (!file) return;
+                  setPopupBusy(true);
+                  try {
+                    const dataUrl = await compressImage(file);
+                    await finishConfirm(returnDraft, dataUrl);
+                  } catch (err) {
+                    setError(err.message);
+                    setPopupBusy(false);
+                  }
+                }}
+              />
+            </label>
             <button
               type="button"
-              className="btn-primary"
+              className="btn-ghost"
               onClick={() => finishConfirm(returnDraft, null)}
               disabled={popupBusy}
-              aria-busy={popupBusy}
             >
-              ✅ Xác nhận đã chuyển — chụp màn hình lưu bằng chứng
+              Không chụp — lưu bằng hoá đơn tự động
             </button>
             <button
               type="button"
               className="link-button"
-              onClick={() => setReturnDraft(null)}
+              onClick={() => { cancelReminder(); setReturnDraft(null); }}
               disabled={popupBusy}
             >
               Chưa chuyển / Bỏ qua
             </button>
             <p className="pay-line">
-              Muốn giữ thêm màn hình chuyển khoản thật của ngân hàng? Vào Lịch sử,
-              bấm 📸 Biên lai bên cạnh giao dịch.
+              Muốn thêm ảnh màn hình thật của ngân hàng sau? Vào Lịch sử, bấm 📸 bên
+              cạnh giao dịch.
             </p>
           </div>
         </div>

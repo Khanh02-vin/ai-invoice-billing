@@ -180,6 +180,10 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   gap: 12px;
   flex-wrap: wrap;
   padding: 14px 20px;
+  /* Tai thỏ / Dynamic Island: chừa vùng an toàn phía trên */
+  padding-top: calc(14px + env(safe-area-inset-top, 0px));
+  padding-left: calc(20px + env(safe-area-inset-left, 0px));
+  padding-right: calc(20px + env(safe-area-inset-right, 0px));
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
@@ -203,6 +207,8 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   display: flex;
   gap: 4px;
   padding: 10px 20px 0;
+  padding-left: calc(20px + env(safe-area-inset-left, 0px));
+  padding-right: calc(20px + env(safe-area-inset-right, 0px));
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
@@ -230,7 +236,8 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   width: 100%;
   max-width: 960px;
   margin: 0 auto;
-  padding: 20px 16px 48px;
+  /* Chừa vùng an toàn dưới (thanh home iPhone) */
+  padding: 20px 16px calc(48px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -363,6 +370,15 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .btn-ghost:hover:not(:disabled) { border-color: var(--neutral); background: var(--surface); }
 
 .btn-small { padding: 4px 10px; font-size: var(--fs-xs); }
+
+/* <label> đóng vai nút chụp ảnh: cùng hình thức với .btn-primary */
+.btn-block {
+  display: block;
+  width: 100%;
+  text-align: center;
+  cursor: pointer;
+  border-radius: var(--r-sm, 8px);
+}
 
 /* ---------- form ghi chi tiêu ---------- */
 

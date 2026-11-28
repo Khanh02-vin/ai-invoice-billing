@@ -1,6 +1,9 @@
-# Quanh Ta — Khám phá quán ăn theo mức chi tiêu
+# Quanh Ta
 
 > Ghi một lần bạn đã chi bao nhiêu ở một quán → biết "mức chi quen thuộc" của mình → tìm quán quanh đây khớp mức đó.
+
+App mobile (iOS + Android) chạy **hoàn toàn trên máy**: không server, không đăng nhập,
+không tài khoản. Dữ liệu chi tiêu, ảnh biên lai và cài đặt nằm trong IndexedDB của máy bạn.
 
 ## Vấn đề
 
@@ -10,7 +13,7 @@ quảng cáo. Nhưng **bạn nhớ mình đã trả bao nhiêu** — và đó l�
 ## Cách hoạt động
 
 1. **Ghi** — trả tiền ở quán: nhập số tiền, số người, địa điểm (hoặc quét QR chuyển khoản).
-2. **Hồ sơ mức chi** — hệ thống gom các lần chi theo loại địa điểm (quán cà phê, quán ăn,
+2. **Hồ sơ mức chi** — app gom các lần chi theo loại địa điểm (quán cà phê, quán ăn,
    trà sữa…) và tính khoảng p25–p75 của **mức chi trên mỗi người**.
 3. **Khám phá** — quán quanh bạn được chấm điểm theo mức chi, khoảng cách, loại quán và
    lịch sử ghé. Quán khớp khoảng chi được gắn nhãn **"Phù hợp mức chi tiêu"**.
@@ -28,7 +31,7 @@ Hệ quả trực tiếp trong code:
 - `spend_per_person` là **thuộc tính dẫn xuất** (`amount / party_size`), không lưu vào DB.
 - Quán **chưa có lần chi nào** (ví dụ gợi ý từ OpenStreetMap) không được chấm điểm giá và
   không bao giờ nhận nhãn "Phù hợp mức chi tiêu" — chúng nằm ở nhóm "chưa rõ giá".
-- Dưới 3 lần chi cho một loại quán thì khoảng chi là **ước lượng ban đầu** (`is_default`),
+- Dưới 3 lần chi cho một loại quán thì khoảng chi là **ước lượng ban đầu** (`isDefault`),
   không phải số đo của bạn.
 
 Chấm điểm: `0.35 × mức chi + 0.30 × khoảng cách + 0.20 × loại quán + 0.15 × lịch sử`.
@@ -37,135 +40,120 @@ Trọng số là giả thuyết ban đầu, **chưa được hiệu chỉnh bằ
 
 Không có AI/LLM trong luồng này. Chỉ lọc, xếp hạng và thống kê.
 
-## Tính năng (MVP)
+## Nhắc chụp biên lai
 
-- Ghi lần chi: số tiền, số người, loại, địa điểm, ghi chú; quét QR chuyển khoản để điền số tiền.
-- Danh sách lịch sử chi (lọc theo khoảng ngày), xoá lần chi của chính mình.
+App ngân hàng **không thể** gọi sang app khác khi chuyển khoản xong — cả iOS lẫn Android
+đều cô lập app. Nên cách duy nhất chạy được trên cả hai nền tảng là **hẹn thông báo hệ
+thống** theo phiên giao dịch chờ:
+
+```
+Quét QR → chốt GPS + ngân hàng + số tiền → phiên chờ (IndexedDB)
+   ↓ bấm "Đã mở app — lưu & nhắc tôi"
+Hẹn LocalNotification sau 60s (đồng bộ, TRƯỚC khi rời app)
+   ↓
+[Ở app ngân hàng, chuyển khoản]
+   ├─ quay lại sớm → huỷ thông báo, mở phiên chờ
+   └─ hết giờ → thông báo hiện → bấm vào → màn chụp biên lai mở sẵn
+                     ↓
+        Chụp ảnh → lưu ảnh + GPS + số tiền → Lịch sử
+```
+
+Thời điểm nhắc chỉnh được trong tab **Tài khoản** (30 giây / 60 giây / 2 phút / Tắt).
+Mỗi lần hẹn dùng cùng một notification id nên lịch mới luôn ghi đè lịch cũ — không bao
+giờ có nhiều thông báo chồng nhau.
+
+## Tính năng
+
+- Ghi lần chi: số tiền, số người, loại, địa điểm, ghi chú.
+- Quét QR chuyển khoản để điền số tiền + tên quán (VietQR/EMVCo, JSON, URL, số trần).
+- Tạo mã VietQR nhận tiền ngay trên máy (không gọi vietqr.io).
+- Ảnh biên lai kèm mỗi giao dịch, lưu trong máy.
+- Lịch sử chi tiêu, xoá từng lần chi.
 - Bản đồ các quán đã ghi (Leaflet).
 - Tìm quán theo tên / loại / khoảng mức chi / bán kính.
-- Gợi ý quán quanh đây theo hồ sơ chi tiêu của bạn.
-- Gợi ý địa điểm từ OSM khi chưa có trong dữ liệu (đánh dấu rõ là chưa có giá).
-- Auth JWT thuần (PBKDF2 + refresh token). Không OAuth, không SMTP, không dịch vụ ngoài.
-
-**Chưa làm (cố ý):** chia sẻ cộng đồng, nhập dữ liệu TikTok, chụp hoá đơn/OCR, LLM,
-tổ chức/API key/push/report.
+- Gợi ý địa điểm từ OpenStreetMap khi cần (cần mạng, đánh dấu rõ là chưa có giá).
 
 ## Kiến trúc
 
 ```
-├── src/
-│   ├── app.py               # CORS, middleware, router, init DB
-│   ├── config.py            # settings từ env + fail-fast production
-│   ├── models.py            # User, RefreshToken, EmailVerification, PasswordReset, Place, Spend
-│   ├── discovery.py         # bands + scoring (thuần, không I/O)
-│   ├── geo.py               # haversine, chuẩn hoá khoảng cách
-│   ├── places_osm.py        # gợi ý địa điểm từ OpenStreetMap (timeout 6s)
-│   ├── qr.py                # đọc số tiền/tên quán từ text QR (JSON, URL, số trần, VietQR)
-│   ├── api/deps.py          # current_user + get_db dùng chung
-│   ├── routers/             # auth_ext, bank_account, places, spends, discover
-│   └── store/sql_repository.py  # SQLite: Database, UserRepository, PlaceRepository, SpendRepository
-├── frontend/src/            # React 18 + Vite: Discover.jsx, History.jsx, MapView.jsx
-├── tests/                   # pytest: auth, places, spends, discovery, QR, schema
-└── data/                    # dữ liệu thật (không commit); DB mặc định data/spends.db
+├── frontend/
+│   ├── src/
+│   │   ├── store/localDb.js      # IndexedDB: spends, places, pending, settings
+│   │   ├── lib/
+│   │   │   ├── repo.js           # nghiệp vụ local: ghim địa điểm, confirm phiên chờ, discover
+│   │   │   ├── notify.js         # LocalNotification: hẹn / huỷ / bắt sự kiện bấm
+│   │   │   ├── qrParse.js        # đọc số tiền từ QR (port của qr.py cũ)
+│   │   │   ├── discovery.js      # band p25–p75 + chấm điểm (port của discovery.py cũ)
+│   │   │   └── geo.js            # haversine, chuẩn hoá tên quán
+│   │   ├── ScanView.jsx          # quét QR + phiên chờ + popup chụp biên lai
+│   │   ├── History.jsx           # form ghi chi + lịch sử
+│   │   ├── Discover.jsx          # shell (tab), khám phá
+│   │   ├── AccountView.jsx       # tài khoản nhận tiền + cài đặt nhắc nhở
+│   │   └── components/           # MapView (Leaflet), ReminderSettings
+│   ├── android/                  # Capacitor Android
+│   ├── ios/                      # Capacitor iOS (Swift Package, không CocoaPods)
+│   └── tests/                    # node --test
+└── scripts/                      # build-apk.sh, create-release-keystore.sh
 ```
 
-Nguồn dữ liệu duy nhất là **`data/spends.db`** — `.env`, `src/config.py` và
-`docker-compose.yml` đều trỏ về đây. Dữ liệu thật đã được chuyển từ DB cũ sang;
-bản của sản phẩm trước (`data/prod/invoices.db`, kèm các bảng `invoices`,
-`organizations`, `gmail_*`) **không còn được app đọc** — giữ lại chỉ để tra cứu.
+Dữ liệu **không** rời khỏi máy. Không còn backend, không còn `.env`, không còn JWT.
 
 ## Chạy local
 
 ```bash
-python3 -m venv .venv
-. .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env          # đặt OPEN_REGISTRATION=1 để tự đăng ký
-python -m uvicorn src.app:app --reload --port 8000
-```
-
-Swagger: http://localhost:8000/docs · health: `/health` · readiness: `/ready`.
-
-DB mặc định `data/spends.db`. Muốn chạy thử với DB riêng:
-
-```bash
-DATABASE_PATH=/tmp/spends-test.db python -m uvicorn src.app:app --port 8005
-```
-
-### Frontend
-
-```bash
 cd frontend
 npm ci
-npm run dev        # http://localhost:5173, proxy /auth /places /spends /discover -> :8005
+npm run dev        # http://localhost:5173
 ```
 
-Đổi cổng backend thì sửa `API_TARGET` trong `frontend/vite.config.js`.
-
-### Docker Compose
+Test:
 
 ```bash
-cp .env.example .env
-# Sửa JWT_SECRET (bắt buộc ở production) + CORS_ORIGINS + APP_URL.
-# SITE_ADDRESS=:80 -> HTTP thuần; SITE_ADDRESS=quanhta.example.com -> Caddy tự lấy cert.
-docker compose up --build
+cd frontend && node --test tests/*.mjs
 ```
 
-Backend Python http://localhost:8000, backend Rust http://localhost:8001, frontend
-(Caddy) http://localhost. SQLite nằm trong volume `quanhta-data`
-(`/app/data/spends.db`) — hai backend đọc chung file WAL này.
-
-**Caddy mặc định proxy API vào backend Rust** (`backend-rs`, image 152MB, RSS ~4MB).
-Rollback về Python FastAPI: `BACKEND_UPSTREAM=backend:8000` trong `.env` rồi
-`docker compose up -d frontend`. So sánh hai backend sau khi chạy:
-`scripts/compare_backends.sh`. Chi tiết parity 73 case xem `backend-rs/README.md`.
-
-Trên VPS mới: `sudo ./scripts/deploy.sh yourdomain.com`.
-
-Frontend gọi API bằng path tương đối nên chỉ cần cùng origin — không cần CORS khi chạy
-sau Caddy. Caddy tin `X-Forwarded-For` từ IP tĩnh `172.28.0.10` (xem
-`RATE_LIMIT_TRUSTED_PROXIES` trong `.env.example`); đổi subnet trong `docker-compose.yml`
-thì phải đổi cả hai nơi.
-
-## API
-
-Tất cả route dưới đây (trừ `/health`, `/ready`, `/auth/register`, `/auth/login`) cần
-`Authorization: Bearer <token>`.
-
-| Method | Endpoint | Mô tả |
-|---|---|---|
-| POST | `/auth/register` | Đăng ký (dùng được ngay, không cần xác minh email) |
-| POST | `/auth/login` | Lấy access + refresh token |
-| POST | `/auth/refresh` / `/auth/revoke` | Refresh / thu hồi token |
-| GET/PUT/DELETE | `/auth/bank-account` | Tài khoản ngân hàng nhận tiền của bạn (một dòng/user) |
-| GET | `/places?q=&category=&lat=&lon=&radius_m=&min_price=&max_price=` | Tìm địa điểm; lọc giá theo **mức chi của bạn** |
-| POST | `/places` | Thêm địa điểm (cùng tên + ≤50 m → gộp) |
-| GET | `/places/nearby?lat=&lon=&radius_m=` | Gợi ý OSM, luôn `priced: false` |
-| POST | `/spends` | Ghi lần chi (`place_id`, `amount`, `party_size`, `occurred_at`, `note`) |
-| GET | `/spends?start=&end=` | Lịch sử chi của bạn |
-| DELETE | `/spends/{id}` | Xoá lần chi của mình |
-| POST | `/spends/parse-qr` | Text QR → `{amount, party_size, merchant_name}`; nhận JSON / URL / số trần / VietQR-EMVCo; không đọc được → `amount: null` |
-| GET | `/discover/bands` | Khoảng chi p25/p50/p75 theo loại + `sample_size` / `is_default` |
-| GET | `/discover?lat=&lon=&radius_km=&category=&q=&limit=` | Danh sách quán đã chấm điểm + nhóm `unpriced` |
-
-Mọi response chứa số tiền đều kèm `spend_label: "mức chi ghi nhận tại địa điểm"`.
-
-## Tests
+Build bản web:
 
 ```bash
-pytest -q
+cd frontend && npm run build
 ```
 
-Bao phủ: auth + hardening, tài khoản ngân hàng, cách ly dữ liệu giữa user, gộp địa điểm theo
-tên + khoảng cách, ghi/xoá lần chi, `spend_per_person`, parse QR (JSON/URL/số trần/VietQR/rác),
-bands mặc định khi thiếu mẫu, thứ tự ưu tiên của việc khớp mức chi so với khoảng cách,
-quán chưa có giá không được chấm điểm, và `test_schema_migration.py` khoá hành vi
-khởi tạo DB.
+### Android
+
+```bash
+./scripts/build-apk.sh             # debug APK
+./scripts/build-apk.sh --release   # cần keystore, xem create-release-keystore.sh
+```
+
+### iOS
+
+Linux **không build được IPA** (cần Xcode). Hai đường:
+
+1. Máy Mac: `npx cap open ios`, chọn team, Archive.
+2. GitHub Actions: workflow `build-ios.yml` chạy trên `macos-latest`, xuất **IPA
+   unsigned** — cài lên iPhone bằng AltStore / SideStore / Sideloadly với Apple ID.
+
+```bash
+gh workflow run build-ios.yml
+gh run download --name quanh-ta-ipa
+```
+
+## Chưa làm (cố ý)
+
+- **Biết chính xác bạn đã chuyển khoản chưa** — bất khả thi cả hai nền tảng. Thông báo là
+  *nhắc theo giờ*, không phải *xác nhận giao dịch*.
+- **OCR đọc số tiền từ ảnh biên lai** — cần mô hình nhận dạng chữ, kém chính xác với ảnh
+  chụp màn hình ngân hàng Việt Nam. Bạn tự nhập số tiền.
+- **Đọc thông báo ngân hàng** — chỉ Android (`NotificationListenerService`), dễ hỏng khi
+  ngân hàng đổi câu chữ, Google Play hạn chế quyền này.
+- **Bản đồ offline** — tiles OpenStreetMap cần mạng.
+- **Đồng bộ nhiều thiết bị** — dữ liệu chỉ nằm trên máy; đổi máy là mất dữ liệu.
+- Chia sẻ cộng đồng, nhập dữ liệu TikTok, LLM, tổ chức/API key/push/report.
 
 ## Giới hạn đã biết
 
-- Trọng số chấm điểm chưa hiệu chỉnh; chưa có A/B hay dữ liệu người dùng thật để đo.
+- Trọng số chấm điểm chưa hiệu chỉnh; chưa có dữ liệu người dùng thật để đo.
 - Khoảng chi theo loại quán cần ≥3 lần chi mới là số đo của bạn, ít hơn thì dùng mặc định.
 - Một lần chi lớn cho nhiều người vẫn làm lệch p75 nếu bạn quên nhập `party_size`.
 - Gợi ý OSM không có giá — app không suy đoán giá cho chúng.
-- SQLite là single-writer: chỉ chạy 1 backend replica.
+- Bản đồ cần mạng để tải tile ảnh.

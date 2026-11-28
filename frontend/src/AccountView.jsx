@@ -1,12 +1,25 @@
 import { useEffect, useState } from "react";
-import { api, fmtVnd } from "./api";
+import { fmtVnd } from "./api";
 import { BANK_OPTIONS, bankName } from "./banks";
 import { qrSvg } from "./qrSvg";
 import { buildVietQrPayload } from "./vietqrPayload";
+import ReminderSettings from "./components/ReminderSettings";
+import * as db from "./store/localDb";
 
 function mask(account) {
   if (account.length <= 4) return account;
   return `${"•".repeat(Math.max(0, account.length - 4))}${account.slice(-4)}`;
+}
+
+/** Tài khoản nhận tiền lưu trong settings trên máy, không có server. */
+function readAccount(settings) {
+  if (!settings.bank_account) return null;
+  return {
+    bank_bin: settings.bank_bin || "",
+    account: settings.bank_account,
+    account_name: settings.account_name || "",
+    bank_app_id: settings.bank_app_id || "",
+  };
 }
 
 export default function AccountView() {
@@ -24,14 +37,15 @@ export default function AccountView() {
 
   useEffect(() => {
     let active = true;
-    api("/auth/bank-account")
-      .then((res) => {
+    db.getAllSettings()
+      .then((settings) => {
         if (!active) return;
-        setAccount(res.account);
-        if (res.account) {
-          setBankBin(res.account.bank_bin);
-          setNumber(res.account.account);
-          setHolder(res.account.account_name);
+        const found = readAccount(settings);
+        setAccount(found);
+        if (found) {
+          setBankBin(found.bank_bin);
+          setNumber(found.account);
+          setHolder(found.account_name);
         }
       })
       .catch((err) => active && setError(err.message))
@@ -56,16 +70,19 @@ export default function AccountView() {
     setError("");
     setNotice("");
     try {
-      const res = await api("/auth/bank-account", {
-        method: "PUT",
-        body: JSON.stringify({
-          bank_bin: bankBin,
-          account: number.replace(/\s/g, ""),
-          account_name: holder.trim(),
-          bank_app_id: account?.bank_app_id || "",
-        }),
-      });
-      setAccount(res.account);
+      const next = {
+        bank_bin: bankBin,
+        account: number.replace(/\s/g, ""),
+        account_name: holder.trim(),
+        bank_app_id: account?.bank_app_id || "",
+      };
+      await Promise.all([
+        db.setSetting("bank_account", next.account),
+        db.setSetting("bank_bin", next.bank_bin),
+        db.setSetting("account_name", next.account_name),
+        db.setSetting("bank_app_id", next.bank_app_id),
+      ]);
+      setAccount(next);
       setEditing(false);
       setNotice("Đã lưu tài khoản nhận tiền.");
     } catch (err) {
@@ -80,12 +97,17 @@ export default function AccountView() {
     setError("");
     setNotice("");
     try {
-      await api("/auth/bank-account", { method: "DELETE" });
+      await Promise.all([
+        db.setSetting("bank_account", ""),
+        db.setSetting("bank_bin", ""),
+        db.setSetting("account_name", ""),
+        db.setSetting("bank_app_id", ""),
+      ]);
       setAccount(null);
       setNumber("");
       setHolder("");
       setEditing(false);
-      setNotice("Đã bỏ liên kết tài khoản.");
+      setNotice("Đã bỏ tài khoản nhận tiền.");
     } catch (err) {
       setError(err.message);
     } finally {
@@ -112,6 +134,8 @@ export default function AccountView() {
   if (loading) return <p className="empty-note">Đang tải tài khoản…</p>;
 
   return (
+    <>
+    <ReminderSettings />
     <section className="card">
       <div className="card-head">
         <h2>Tài khoản nhận tiền</h2>
@@ -241,5 +265,6 @@ export default function AccountView() {
         </>
       )}
     </section>
+    </>
   );
 }

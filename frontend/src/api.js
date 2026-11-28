@@ -1,5 +1,4 @@
-// Fetch wrapper: tự gắn Authorization header từ token lưu localStorage.
-const TOKEN_KEY = "invoice_token";
+// Định dạng tiền dùng chung. App chạy hoàn toàn trên máy — không còn HTTP.
 
 // Con số duy nhất được phép hiển thị cạnh tiền: đây là tổng bill chia số người,
 // KHÔNG phải giá món hay giá niêm yết.
@@ -15,53 +14,7 @@ export function fmtVnd(value) {
   return value == null ? "—" : VND.format(value);
 }
 
-export function getToken() {
-  return localStorage.getItem(TOKEN_KEY);
-}
-
-export function setToken(token) {
-  localStorage.setItem(TOKEN_KEY, token);
-}
-
-export function clearToken() {
-  localStorage.removeItem(TOKEN_KEY);
-}
-
-// Địa chỉ backend. Dev (vite proxy) để trống → gọi tương đối.
-// Bản Capacitor/PWA triển khai: bake VITE_API_BASE=https://domain-cua-ban vào lúc build.
-export const API_BASE = (import.meta.env.VITE_API_BASE || "").replace(/\/+$/, "");
-
-export async function api(path, options = {}) {
-  const headers = { ...(options.headers || {}) };
-  if (!(options.body instanceof FormData) && !(options.body instanceof Blob)) headers["Content-Type"] = "application/json";
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-
-  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
-  if (res.status === 401) {
-    clearToken();
-    window.dispatchEvent(new Event("auth-expired"));
-  }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    // Backend trả error.details.fields = [["body","username"], ...]. Gộp tên
-    // field vào message để người dùng biết mình nhập thiếu gì thay vì chỉ thấy
-    // "Dữ liệu đầu vào không hợp lệ".
-    const fields = data?.error?.details?.fields;
-    let message = data?.error?.message || (typeof data.detail === "string" ? data.detail : "") || "Lỗi yêu cầu";
-    if (Array.isArray(fields) && fields.length) {
-      const names = fields
-        .map((p) => p?.[p.length - 1])
-        .filter(Boolean)
-        .map((n) => ({ username: "Tên đăng nhập", password: "Mật khẩu", email: "Email" }[n] || n));
-      if (names.length) message += ` (${names.join(", ")})`;
-    }
-    throw new Error(message);
-  }
-  return data;
-}
-
-// Nén ảnh biên lai về ≤1280px JPEG (tối ưu dung lượng trước khi upload).
+/** Nén ảnh biên lai về ≤1280px JPEG trước khi lưu vào IndexedDB. */
 export async function compressImage(file, maxSide = 1280, quality = 0.8) {
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
@@ -70,4 +23,14 @@ export async function compressImage(file, maxSide = 1280, quality = 0.8) {
   canvas.height = Math.round(bitmap.height * scale);
   canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   return canvas.toDataURL("image/jpeg", quality);
+}
+
+/** data URL → Blob để lưu IndexedDB (tránh phình dung lượng bằng base64). */
+export function dataUrlToBlob(dataUrl) {
+  const [head, body] = String(dataUrl).split(",");
+  const mime = /:(.*?);/.exec(head)?.[1] || "image/jpeg";
+  const bytes = atob(body || "");
+  const buffer = new Uint8Array(bytes.length);
+  for (let i = 0; i < bytes.length; i += 1) buffer[i] = bytes.charCodeAt(i);
+  return new Blob([buffer], { type: mime });
 }

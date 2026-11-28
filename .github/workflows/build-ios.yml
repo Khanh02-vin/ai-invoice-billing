@@ -18,6 +18,10 @@ jobs:
     defaults:
       run:
         working-directory: frontend
+    env:
+      # GitHub Actions không cho dùng secrets.* trực tiếp trong `if:`,
+      # nên quyết định ký/không ký được đưa vào env ở đây.
+      HAS_CERT: ${{ secrets.BUILD_CERTIFICATE_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -30,16 +34,14 @@ jobs:
       - name: Install deps
         run: npm ci
 
-      - name: Build web (API base từ secret repo, hoặc để trống)
-        env:
-          VITE_API_BASE: ${{ secrets.VITE_API_BASE }}
+      - name: Build web
         run: npm run build
 
       - name: Sync Capacitor iOS
         run: npx cap sync ios
 
       - name: Import signing cert (nếu có secret)
-        if: ${{ secrets.BUILD_CERTIFICATE_BASE64 != '' }}
+        if: env.HAS_CERT == 'true'
         env:
           BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
           P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
@@ -54,13 +56,17 @@ jobs:
           security list-keychain -d user -s $KEYCHAIN_PATH
 
       - name: Build .app (Release)
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          DEVELOPMENT_TEAM: ${{ secrets.DEVELOPMENT_TEAM }}
+          PROVISIONING_PROFILE: ${{ secrets.PROVISIONING_PROFILE }}
         run: |
           cd ios/App
-          if [ -n "${{ secrets.BUILD_CERTIFICATE_BASE64 }}" ]; then
+          if [ "$HAS_CERT" = "true" ]; then
             xcodebuild -project App.xcodeproj -target App -configuration Release \
               -sdk iphoneos -derivedDataPath "$RUNNER_TEMP/dd" \
-              CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="${{ secrets.DEVELOPMENT_TEAM }}" \
-              PROVISIONING_PROFILE_SPECIFIER="${{ secrets.PROVISIONING_PROFILE }}" \
+              CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" \
+              PROVISIONING_PROFILE_SPECIFIER="$PROVISIONING_PROFILE" \
               CODE_SIGNING_ALLOWED=YES
           else
             xcodebuild -project App.xcodeproj -target App -configuration Release \

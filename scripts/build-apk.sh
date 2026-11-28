@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Build APK từ app web hiện tại.
 #
-# Backend phải là HTTPS thật (WebView không cho gọi HTTP từ trang https).
-# Trước khi build, đặt địa chỉ backend public:
+# App chạy hoàn toàn trên máy (không server, không login) — không cần đặt
+# VITE_API_BASE nữa.
 #
-#   export VITE_API_BASE=https://quanhta.example.com
 #   ./scripts/build-apk.sh              # bản debug, cài thử ngay
 #   ./scripts/build-apk.sh --release    # bản phát hành, cần keystore (xem dưới)
 #
@@ -28,15 +27,8 @@ if [ "$RELEASE" = "1" ] && [ ! -f frontend/android/keystore.properties ]; then
   exit 1
 fi
 
-API_BASE="${VITE_API_BASE:-}"
-if [ -z "$API_BASE" ]; then
-  echo "LỖI: chưa đặt VITE_API_BASE. APK sẽ không gọi được backend."
-  echo "  VITE_API_BASE=https://<domain-thật> $0 ${1:-}"
-  exit 1
-fi
-
-echo "==> Build web (VITE_API_BASE='${API_BASE}')"
-VITE_API_BASE="$API_BASE" npm --prefix frontend run build
+echo "==> Build web"
+npm --prefix frontend run build
 
 echo "==> Đồng bộ web vào project Android"
 # cap phải chạy trong frontend/ (nơi có capacitor.config.ts) — chạy từ gốc repo

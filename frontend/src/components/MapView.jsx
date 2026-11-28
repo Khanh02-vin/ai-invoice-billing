@@ -1,45 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { api, fmtVnd, SPEND_LABEL } from "../api";
+import L from "leaflet";
+import "leaflet/dist/leaflet.css";
+import { fmtVnd, SPEND_LABEL } from "../api";
 import { openTiktok, tiktokSearchUrl } from "../labels";
+import { discoverPlaces } from "../lib/repo";
 
-let L = null;
-let leafletLoaded = false;
-let leafletLoadPromise = null;
-
-async function loadLeaflet() {
-  if (leafletLoaded) return L;
-  if (leafletLoadPromise) return leafletLoadPromise;
-  leafletLoadPromise = (async () => {
-    if (!document.querySelector('link[href*="leaflet.css"]')) {
-      const link = document.createElement("link");
-      link.rel = "stylesheet";
-      link.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
-      link.integrity = "sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=";
-      link.crossOrigin = "";
-      document.head.appendChild(link);
-    }
-    await new Promise((resolve, reject) => {
-      if (window.L) { resolve(); return; }
-      const script = document.createElement("script");
-      script.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
-      script.integrity = "sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=";
-      script.crossOrigin = "";
-      script.onload = resolve;
-      script.onerror = reject;
-      document.head.appendChild(script);
-    });
-    L = window.L;
-    delete L.Icon.Default.prototype._getIconUrl;
-    L.Icon.Default.mergeOptions({
-      iconRetinaUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
-      iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
-      shadowUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
-    });
-    leafletLoaded = true;
-    return L;
-  })();
-  return leafletLoadPromise;
-}
+// Leaflet bundle sẵn trong app (không load CDN) — bản đồ chạy được khi không có mạng
+// cho phần logic; tile ảnh vẫn cần mạng.
+delete L.Icon.Default.prototype._getIconUrl;
+L.Icon.Default.mergeOptions({
+  iconRetinaUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
+  iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
+  shadowUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
+});
 
 // CARTO giờ trả tile có watermark "API KEY REQUIRED" khi không có key → dùng tile OSM gốc,
 // tối màu bằng CSS (xem .leaflet-tile trong styles.css).
@@ -71,9 +44,8 @@ export default function MapView({ coords, refresh }) {
 
   useEffect(() => {
     let active = true;
-    const params = new URLSearchParams({ lat: coords.lat, lon: coords.lon, radius_km: "5", limit: "50" });
-    api(`/discover?${params}`)
-      .then((data) => { if (active) setPlaces([...(data.results || []), ...(data.unpriced || [])]); })
+    discoverPlaces({ lat: coords.lat, lon: coords.lon, radiusKm: 5, limit: 50 })
+      .then((data) => { if (active) setPlaces([...(data.priced || []), ...(data.unpriced || [])]); })
       .catch((err) => { if (active) setError(err.message); });
     return () => { active = false; };
   }, [coords, refresh]);
@@ -81,7 +53,7 @@ export default function MapView({ coords, refresh }) {
   useEffect(() => {
     let active = true;
     if (places === null) return;
-    loadLeaflet()
+    Promise.resolve(L)
       .then((lib) => {
         if (!active || !containerRef.current) return;
         const map = mapRef.current
@@ -139,7 +111,7 @@ export default function MapView({ coords, refresh }) {
           map.setView(center, 13);
         }
       })
-      .catch(() => { if (active) setError("Không tải được bản đồ (cần mạng để lấy Leaflet)."); });
+      .catch(() => { if (active) setError("Không vẽ được bản đồ."); });
     return () => { active = false; };
   }, [places, coords]);
 

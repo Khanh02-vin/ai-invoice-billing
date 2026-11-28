@@ -1,24 +1,9 @@
-# Python
-__pycache__/
-*.pyc
-*.pyo
-.venv/
-venv/
-
-# Env & secrets
+# Env & secrets (không còn backend, giữ để chặn lỡ tay commit)
 .env
 *.env
 .env.production
-# Backup do scripts/rotate-secrets.sh sinh ra: chứa bản sao .env + DB.
-# KHÔNG được để lọt vào git.
-backups/
 
-# DB & data
-*.db
-*.sqlite3
-data/
-
-# Docker / runtime
+# Runtime
 *.log
 .env.*.local
 
@@ -29,10 +14,6 @@ frontend/node_modules/
 # Build
 frontend/dist/
 dist/
-backend-rs/target/
-
-# Rust
-**/*.rs.bk
 
 # Hooks/tooling
 .claude/
@@ -46,11 +27,7 @@ Thumbs.db
 .vscode/
 .codex/
 
-*.egg-info/
 
-# SQLite WAL (sinh ra khi mở DB) — không commit
-*.db-shm
-*.db-wal
 
 # Capacitor — build artifacts (giữ lại khung project android/ios để tái lập)
 frontend/android/build/
@@ -69,4 +46,4 @@ frontend/ios/capacitor-cordova-ios-plugins/sources/
 # Mật khẩu keystore phát hành — KHÔNG BAO GIỜ commit
 frontend/android/keystore.properties
 # Ảnh QR sinh ra để kiểm chứng — artifact tạm, không phải mã nguồn
-qr-samples/
+

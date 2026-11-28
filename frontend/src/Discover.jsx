@@ -3,8 +3,10 @@ import AccountView from "./AccountView";
 import History from "./History";
 import MapView from "./components/MapView";
 import ScanView from "./ScanView";
-import { api, fmtVnd, SPEND_LABEL } from "./api";
+import { fmtVnd, SPEND_LABEL } from "./api";
 import { CATEGORY_LABELS, categoryLabel, distanceText, openTiktok, tiktokSearchUrl } from "./labels";
+import { cancelReminder, onReminderTap } from "./lib/notify";
+import { computeBands, discoverPlaces } from "./lib/repo";
 
 // Fallback khi chưa có quyền vị trí: trung tâm TP.HCM.
 const DEFAULT_COORDS = { lat: 10.7769, lon: 106.7009, exact: false };
@@ -25,7 +27,7 @@ function usePosition() {
 }
 
 function BandCards({ bands }) {
-  const rows = bands.filter((band) => band.low != null);
+  const rows = Object.values(bands || {}).filter((band) => band && band.low != null);
   if (!rows.length) {
     return (
       <p className="empty-note">
@@ -42,8 +44,7 @@ function BandCards({ bands }) {
             {fmtVnd(band.low)} – {fmtVnd(band.high)}
           </p>
           <p className="band-sub">
-            {band.is_default ? "ước lượng ban đầu" : `${band.sample_size} lần ghi`}
-            {band.median != null && !band.is_default ? ` · giữa ${fmtVnd(band.median)}` : ""}
+            {band.isDefault ? "ước lượng ban đầu" : `${band.sampleSize} lần ghi`}
           </p>
         </article>
       ))}
@@ -91,10 +92,6 @@ function PlaceCard({ place, onPick }) {
         )}
         {place.fits ? (
           <span className="badge badge-ok">Phù hợp mức chi tiêu</span>
-        ) : place.band ? (
-          <span className="badge badge-dim">
-            {fmtVnd(place.band.low)} – {fmtVnd(place.band.high)}
-          </span>
         ) : null}
         <button type="button" className="btn-ghost btn-small" onClick={() => onPick(place)}>
           Ghi chi tiêu
@@ -107,7 +104,7 @@ function PlaceCard({ place, onPick }) {
 function Explore({ coords, refresh, onPick }) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
-  const [bands, setBands] = useState([]);
+  const [bands, setBands] = useState({});
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -116,27 +113,25 @@ function Explore({ coords, refresh, onPick }) {
 
   useEffect(() => {
     let active = true;
-    api("/discover/bands")
-      .then((value) => { if (active) setBands(value.bands || []); })
+    computeBands()
+      .then((value) => { if (active) setBands(value || {}); })
       .catch((err) => { if (active) setError(err.message); });
     return () => { active = false; };
   }, [refresh]);
 
   useEffect(() => {
-    const params = new URLSearchParams({
-      lat: coords.lat,
-      lon: coords.lon,
-      radius_km: "3",
-      limit: "20",
-    });
-    if (query.trim()) params.set("q", query.trim());
-    if (category) params.set("category", category);
-
     let active = true;
     setLoading(true);
     setError("");
     const timer = setTimeout(() => {
-      api(`/discover?${params}`)
+      discoverPlaces({
+        lat: coords.lat,
+        lon: coords.lon,
+        radiusKm: 3,
+        limit: 20,
+        q: query.trim(),
+        category: category || undefined,
+      })
         .then((value) => { if (active) setData(value); })
         .catch((err) => { if (active) setError(err.message); })
         .finally(() => { if (active) setLoading(false); });
@@ -148,8 +143,25 @@ function Explore({ coords, refresh, onPick }) {
     setOsmBusy(true);
     setError("");
     try {
-      const params = new URLSearchParams({ lat: coords.lat, lon: coords.lon, radius_m: "2000" });
-      setOsm(await api(`/places/nearby?${params}`));
+      const params = new URLSearchParams({
+        lat: coords.lat,
+        lon: coords.lon,
+        radius_m: "2000",
+        format: "jsonv2",
+        limit: "20",
+      });
+      const res = await fetch(`https://nominatim.openstreetmap.org/search?${params}`);
+      if (!res.ok) throw new Error("Không tải được địa điểm lân cận (cần mạng).");
+      const rows = await res.json();
+      setOsm({
+        places: (rows || []).map((row) => ({
+          name: row.name || row.display_name,
+          address: row.display_name,
+          lat: Number(row.lat),
+          lon: Number(row.lon),
+          category: "other",
+        })),
+      });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -157,7 +169,7 @@ function Explore({ coords, refresh, onPick }) {
     }
   }
 
-  const results = data?.results || [];
+  const results = data?.priced || [];
   const unpriced = data?.unpriced || [];
 
   return (
@@ -265,11 +277,20 @@ function Explore({ coords, refresh, onPick }) {
   );
 }
 
-export default function Discover({ user, onLogout }) {
+export default function Discover() {
   const [view, setView] = useState("explore");
   const [refresh, setRefresh] = useState(0);
   const [draft, setDraft] = useState(null);
   const coords = usePosition();
+
+  // Bấm vào thông báo nhắc → mở tab Quét QR để hiện phiên chờ + hộp chụp biên lai.
+  useEffect(() => {
+    const off = onReminderTap(() => {
+      setView("scan");
+      setRefresh((value) => value + 1);
+    });
+    return off;
+  }, []);
 
   function pickPlace(place) {
     openTiktok(place.name);
@@ -313,8 +334,7 @@ export default function Discover({ user, onLogout }) {
           </div>
         </div>
         <div className="header-right">
-          <span className="user-chip">{user.username}</span>
-          <button type="button" className="btn-ghost btn-small" onClick={onLogout}>Đăng xuất</button>
+          <span className="user-chip">Lưu trên máy</span>
         </div>
       </header>
 
