@@ -1,4 +1,5 @@
 // Kho dữ liệu trên máy — IndexedDB thuần, không thư viện ngoài.
+import { haversineKm } from "../lib/geo.js";
 //
 // Không có server: mọi bản ghi chi tiêu, địa điểm, phiên giao dịch chờ và cài
 // đặt đều nằm ở đây. Ảnh biên lai lưu dạng Blob (không base64) để không phình DB.
@@ -100,21 +101,13 @@ export function findPlaceMatch(normalizedName, lat, lon) {
     if (lat == null || lon == null) return sameName[0];
     const withDistance = sameName.map((p) => ({
       place: p,
-      km: p.lat == null || p.lon == null ? Infinity : haversine(lat, lon, p.lat, p.lon),
+      km: p.lat == null || p.lon == null ? Infinity : haversineKm(lat, lon, p.lat, p.lon),
     }));
     withDistance.sort((a, b) => a.km - b.km);
     return withDistance[0].km <= 0.05 ? withDistance[0].place : null;
   });
 }
 
-function haversine(lat1, lon1, lat2, lon2) {
-  const rad = (deg) => (deg * Math.PI) / 180;
-  const dLat = rad(lat2 - lat1);
-  const dLon = rad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLon / 2) ** 2;
-  return 2 * 6371 * Math.asin(Math.sqrt(a));
-}
 
 // --- pending (phiên giao dịch chờ) ---
 
@@ -136,10 +129,6 @@ export function deletePending(id) {
   return tx("pending", "readwrite", (s) => s.delete(id));
 }
 
-/** Bỏ hết phiên chờ — dùng khi ghi đè lịch nhắc để không tồn đọng. */
-export function clearPending() {
-  return tx("pending", "readwrite", (s) => s.clear());
-}
 
 // --- settings ---
 

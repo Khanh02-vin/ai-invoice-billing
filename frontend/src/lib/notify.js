@@ -51,7 +51,7 @@ let webTimer = null;
 let webHandler = null;
 
 /** Xin quyền thông báo. Trả true nếu được phép (hoặc đang chạy trên web). */
-export async function ensurePermission() {
+async function ensurePermission() {
   if (!isNative()) {
     if (!("Notification" in window)) return false;
     if (Notification.permission === "granted") return true;

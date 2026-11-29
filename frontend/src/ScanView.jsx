@@ -541,56 +541,7 @@ export default function ScanView({ onUse, coords, onChanged }) {
     }
   }
 
-  // "Hóa đơn tự động": app tự vẽ biên lai đối chiếu từ dữ liệu giao dịch + GPS —
-  // 0 cú bấm thêm, luôn có bằng chứng kể cả khi không chụp màn hình ngân hàng.
-  async function makeAutoReceipt(d) {
-    const W = 720;
-    const H = 900;
-    const canvas = document.createElement("canvas");
-    canvas.width = W;
-    canvas.height = H;
-    const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = "#1b2130";
-    ctx.fillRect(0, 0, W, 120);
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 40px sans-serif";
-    ctx.fillText("🍜 Quanh Ta", 40, 75);
-    ctx.font = "22px sans-serif";
-    ctx.fillText("Biên lai đối chiếu chuyển khoản", 40, 105);
-    ctx.fillStyle = "#111111";
-    const rows = [
-      ["Địa điểm", d.merchant_name || "Địa điểm chưa rõ"],
-      ["Số tiền", `${new Intl.NumberFormat("vi-VN").format(d.amount)} đ`],
-      ["Ngân hàng nhận", d.bank_bin ? bankName(d.bank_bin) : "—"],
-      ["Số tài khoản", d.account || "—"],
-      ["Toạ độ GPS", d.lat != null ? `${Number(d.lat).toFixed(5)}, ${Number(d.lon).toFixed(5)}` : "không có"],
-      ["Thời gian xác nhận", new Date().toLocaleString("vi-VN")],
-    ];
-    let y = 190;
-    for (const [label, value] of rows) {
-      ctx.font = "20px sans-serif";
-      ctx.fillStyle = "#6b7280";
-      ctx.fillText(label.toUpperCase(), 40, y);
-      ctx.font = "bold 26px sans-serif";
-      ctx.fillStyle = "#111111";
-      const lines = String(value).match(/.{1,34}(\s|$)/g) || [String(value)];
-      for (const line of lines) {
-        ctx.fillText(line.trim(), 40, y + 34);
-        y += 34;
-      }
-      y += 26;
-    }
-    ctx.font = "18px sans-serif";
-    ctx.fillStyle = "#9ca3af";
-    ctx.fillText("Tạo tự động bởi Quanh Ta khi xác nhận đã chuyển khoản.", 40, H - 60);
-    ctx.fillText("Ảnh này đối chiếu với biên lai trong app ngân hàng.", 40, H - 32);
-    return canvas.toDataURL("image/jpeg", 0.85);
-  }
 
-  // Bước 4: xác nhận giao dịch (tạo spend + ghim địa điểm) rồi gắn ảnh biên lai.
-  // Luôn có bằng chứng: ảnh camera (chụp màn hình ngân hàng) hoặc hóa đơn tự động.
   async function finishConfirm(d, photoDataUrl) {
     // Ô nhập luôn được điền sẵn số của phiên (nếu có), nên giá trị trong ô là
     // nguồn đúng nhất — người dùng có thể đã sửa vì quét nhầm mã hoặc trả khác.
@@ -603,7 +554,6 @@ export default function ScanView({ onUse, coords, onChanged }) {
     setPopupBusy(true);
     setError("");
     try {
-      const evidence = photoDataUrl || (await makeAutoReceipt({ ...d, amount }));
       await cancelReminder();
       // Ghi trước, định danh sau: không truyền tên nào → tạo quán chưa định danh.
       // Tên trên QR ở quán nhỏ là tên chủ tài khoản ("NGUYEN VAN A"), không phải
@@ -613,11 +563,11 @@ export default function ScanView({ onUse, coords, onChanged }) {
         await db.putPending({ ...d, amount });
       }
       const spend = await confirmPending(d.id, {});
-      if (spend?.id) await attachReceipt(spend.id, dataUrlToBlob(evidence));
+      if (spend?.id && photoDataUrl) await attachReceipt(spend.id, dataUrlToBlob(photoDataUrl));
       setDraftMsg(
         photoDataUrl
-          ? "Đã lưu giao dịch kèm ảnh biên lai và ghim địa điểm."
-          : "Đã lưu giao dịch kèm hoá đơn tự động và ghim địa điểm.",
+          ? "Đã lưu giao dịch kèm ảnh biên lai."
+          : "Đã lưu giao dịch. Bạn có thể thêm ảnh sau ở tab Lịch sử.",
       );
       setReturnDraft(null);
       loadDrafts();
@@ -959,7 +909,7 @@ export default function ScanView({ onUse, coords, onChanged }) {
               onClick={() => finishConfirm(returnDraft, null)}
               disabled={popupBusy}
             >
-              Không chụp — lưu bằng hoá đơn tự động
+              Lưu không có ảnh biên lai
             </button>
             <button
               type="button"

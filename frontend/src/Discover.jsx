@@ -6,7 +6,7 @@ import SavePlaceForm from "./components/SavePlaceForm";
 import ScanView from "./ScanView";
 import { fmtVnd, SPEND_LABEL } from "./api";
 import { CATEGORY_LABELS, categoryLabel, distanceText, openTiktok, tiktokSearchUrl } from "./labels";
-import { cancelReminder, onReminderTap } from "./lib/notify";
+import { onReminderTap } from "./lib/notify";
 import { computeBands, discoverPlaces, similarPlaces } from "./lib/repo";
 
 // Fallback khi chưa có quyền vị trí: trung tâm TP.HCM.

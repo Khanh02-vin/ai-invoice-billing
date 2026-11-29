@@ -4,8 +4,8 @@
 // (dạng TLV in trên bill chuyển khoản của ngân hàng Việt Nam). Không hiểu gì thì
 // trả null để UI bắt người dùng tự nhập — không bao giờ đoán bừa ra một con số.
 
-export const MIN_AMOUNT = 1_000;
-export const MAX_AMOUNT = 100_000_000;
+const MIN_AMOUNT = 1_000;
+const MAX_AMOUNT = 100_000_000;
 
 const AMOUNT_KEYS = new Set([
   "amount", "sotien", "tongtien", "tong", "total", "totalamount", "price", "tien", "giatri",

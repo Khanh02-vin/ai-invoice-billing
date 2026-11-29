@@ -72,10 +72,6 @@ export function distanceScore(distanceKm, radiusKm = DEFAULT_RADIUS_KM) {
   return Math.max(0, 1 - Math.min(distanceKm / radiusKm, 1));
 }
 
-/** Quán đã ghi 3 lần trở lên = quán quen (1.0). */
-export function visitAffinity(visitsAtPlace) {
-  return Math.min(Math.max(visitsAtPlace || 0, 0) / 3, 1);
-}
 
 /** Trả `{ total, parts }` để UI giải thích được thứ hạng. */
 export function score({
