@@ -77,3 +77,41 @@ test("QR tĩnh (không số tiền) vẫn đọc được ngân hàng + tài kho
 test("TLV không có tag 53 → không phải QR thanh toán", () => {
   assert.equal(parseQrText("0002010102125802VN6304ABCD").amount, null);
 });
+
+// --- isVietQr: chỉ tự mở ngân hàng khi đúng VietQR chuyển khoản ---
+// Quầy thu ngân VN hay đặt 2-3 mã cạnh nhau (Wi-Fi, Zalo, tích điểm).
+
+test("isVietQr: VietQR thật (tag 38 + A000000727) → true", async () => {
+  const { isVietQr } = await import("../src/lib/qrParse.js");
+  const payload = buildVietQrPayload({
+    bankBin: "970436",
+    account: "0011000123456",
+    amount: 50000,
+  });
+  assert.equal(isVietQr(parseQrText(payload)), true);
+});
+
+test("isVietQr: QR Wi-Fi → false", async () => {
+  const { isVietQr } = await import("../src/lib/qrParse.js");
+  assert.equal(isVietQr(parseQrText("WIFI:S:QuanAn;T:WPA;P:12345678;;")), false);
+});
+
+test("isVietQr: URL khuyến mãi có ?amount= → false (dù đọc ra số tiền)", async () => {
+  const { isVietQr } = await import("../src/lib/qrParse.js");
+  const parsed = parseQrText("https://example.com/promo?amount=50000");
+  assert.equal(parsed.amount, 50000, "vẫn đọc được số tiền");
+  assert.equal(isVietQr(parsed), false, "nhưng KHÔNG được tự mở ngân hàng");
+});
+
+test("isVietQr: EMVCo không có tag 38 → false", async () => {
+  const { isVietQr } = await import("../src/lib/qrParse.js");
+  const parsed = parseQrText("00020101021253037045406500005802VN6304ABCD");
+  assert.equal(isVietQr(parsed), false);
+});
+
+test("isVietQr: chữ thuần / rỗng → false", async () => {
+  const { isVietQr } = await import("../src/lib/qrParse.js");
+  assert.equal(isVietQr(parseQrText("xin chao")), false);
+  assert.equal(isVietQr(parseQrText("")), false);
+  assert.equal(isVietQr(null), false);
+});

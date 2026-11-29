@@ -12,7 +12,7 @@ import {
   takeReceiptPhoto,
 } from "./lib/receiptCamera";
 import { buildVietQrPayload } from "./vietqrPayload";
-import { parseQrText } from "./lib/qrParse";
+import { isVietQr, parseQrText } from "./lib/qrParse";
 import { cancelReminder, scheduleReminder } from "./lib/notify";
 import { copyForTransfer, openBankApp, onReturnToApp } from "./lib/bankLaunch";
 import { attachReceipt, confirmPending } from "./lib/repo";
@@ -266,6 +266,9 @@ export default function ScanView({ onUse, coords, onChanged }) {
   // hoặc khi đang có phiên chờ. Camera đọc 2.5 khung/giây nên không có khoá thì
   // một tờ QR sẽ kích hoạt mở app nhiều lần liên tiếp.
   const scanLockRef = useRef(false);
+  // Tắt camera tường minh TRƯỚC khi đẩy app xuống nền. Nếu luồng camera chưa
+  // giải phóng kịp, iOS hay bị đen/khựng 1-2 giây ở lần mở camera kế tiếp.
+  const stopCameraRef = useRef(null);
   const [pendingAmount, setPendingAmount] = useState("");
 
   const loadDrafts = useCallback(() => {
@@ -312,10 +315,22 @@ export default function ScanView({ onUse, coords, onChanged }) {
         setError("Chưa lấy được vị trí — bật định vị để lưu địa chỉ chi tiêu.");
       }
 
+      if (!isVietQr(parsed)) {
+        // Không phải VietQR (Wi-Fi, Zalo, mã khuyến mãi có ?amount=, EMVCo lạ):
+        // KHÔNG tự mở ngân hàng. Quầy thu ngân hay đặt nhiều mã cạnh nhau nên
+        // lướt trúng mã lạ mà tự đẩy sang app ngân hàng là lỗi rất khó chịu.
+        scanLockRef.current = false;
+        setDraftMsg(
+          "Mã này không phải VietQR chuyển khoản. Đưa đúng mã của quán vào khung, " +
+            "hoặc bấm “Mở NH tự quét”.",
+        );
+        return;
+      }
+
       const effective = parsed.amount > 0 ? parsed : null;
       if (!effective) {
-        // QR không ghi số tiền → dừng lại hỏi số tiền. Nhả khoá để nút
-        // "Mở app ngân hàng" phía dưới dùng được.
+        // Là VietQR nhưng mã tĩnh (không ghi số tiền) → dừng lại hỏi số tiền.
+        // Nhả khoá để nút "Mở app ngân hàng" phía dưới dùng được.
         scanLockRef.current = false;
         setDraftMsg("QR này không ghi số tiền. Nhập số tiền để mở app ngân hàng.");
         return;
@@ -406,12 +421,20 @@ export default function ScanView({ onUse, coords, onChanged }) {
       }
     }
 
-    start();
-    return () => {
+    // Cho phép nơi khác chủ động tắt camera (vd trước khi mở app ngân hàng).
+    stopCameraRef.current = () => {
       stopped = true;
       if (timer) clearInterval(timer);
       if (check) clearTimeout(check);
       stream?.getTracks().forEach((track) => track.stop());
+      stream = null;
+      if (videoRef.current) videoRef.current.srcObject = null;
+    };
+
+    start();
+    return () => {
+      stopCameraRef.current?.();
+      stopCameraRef.current = null;
     };
   }, [attempt, drafts.length, returnDraft]);
 
@@ -476,6 +499,9 @@ export default function ScanView({ onUse, coords, onChanged }) {
       // Chỉ mở app khi pending + thông báo đã sẵn sàng — nếu lỗi ở trên thì vẫn
       // ở lại đây để người dùng thấy thông báo lỗi.
       loadDrafts();
+      // Tắt camera TRƯỚC khi rời app: để iOS giải phóng camera session, tránh
+      // màn hình đen/khựng khi mở camera lần sau.
+      stopCameraRef.current?.();
       const launch = await openBankApp(effective.bank_bin);
       if (launch.opened) {
         setDraftMsg("Đã mở app ngân hàng. Quay lại đây khi chuyển xong để chụp biên lai.");
@@ -641,6 +667,9 @@ export default function ScanView({ onUse, coords, onChanged }) {
       loadDrafts();
       setReturnDraft(pending);
       setPendingAmount(pending.amount > 0 ? String(pending.amount) : "");
+
+      // Tắt camera trước khi rời app (xem openBankOneTap).
+      stopCameraRef.current?.();
 
       // Mở app ĐÃ cấu hình ở tab Tài khoản (nếu có).
       const bankBin = (await db.getSetting("bank_bin", "")) || "";

@@ -131,6 +131,18 @@ function emvBankAccount(raw) {
 }
 
 /**
+ * Có phải VietQR thật không (đủ để chuyển khoản ngay)?
+ *
+ * Chỉ khi giải mã được tag 38 với GUI NAPAS `A000000727` và có BIN + số tài
+ * khoản hợp lệ. Đây là điều kiện để app TỰ ĐỘNG mở ngân hàng — quầy thu ngân VN
+ * hay đặt 2-3 mã cạnh nhau (Wi-Fi, Zalo, tích điểm, khuyến mãi `?amount=`), và
+ * không được để camera lướt trúng mã lạ rồi đẩy người dùng sang app ngân hàng.
+ */
+export function isVietQr(parsed) {
+  return Boolean(parsed?.bank_bin && parsed?.account);
+}
+
+/**
  * @param {string} text nội dung QR
  * @returns {{amount: ?number, party_size: ?number, merchant_name: ?string, bank_bin: ?string, account: ?string, raw: string}}
  */

@@ -90,3 +90,27 @@ test("có nút huỷ phiên và nó xoá khỏi IndexedDB", async () => {
   const block = before.slice(before.lastIndexOf("onClick"));
   assert.match(block, /deletePending\(returnDraft\.id\)/, "huỷ phải xoá phiên, không để rác");
 });
+
+test("chỉ tự mở ngân hàng khi đúng VietQR (chặn quét nhầm mã Wi-Fi/Zalo)", async () => {
+  const src = await load();
+  const start = src.indexOf("readRef.current = async");
+  assert.ok(start >= 0);
+  const body = src.slice(start, src.indexOf("\n  };\n", start));
+
+  assert.match(body, /isVietQr\(parsed\)/, "phải kiểm tra isVietQr trước khi mở");
+  const gateAt = body.indexOf("isVietQr(parsed)");
+  const openAt = body.indexOf("openBankOneTap");
+  assert.ok(gateAt > 0 && openAt > gateAt, "gate phải chạy trước openBankOneTap");
+});
+
+test("camera được tắt tường minh trước khi mở app ngân hàng", async () => {
+  const src = await load();
+  assert.match(src, /stopCameraRef/, "phải có ref tắt camera");
+  // Trong openBankOneTap: stopCameraRef phải gọi trước openBankApp
+  const fn = src.slice(src.indexOf("async function openBankOneTap"));
+  const body = fn.slice(0, fn.indexOf("\n  }\n"));
+  const stopAt = body.indexOf("stopCameraRef.current?.()");
+  const openAt = body.indexOf("openBankApp(");
+  assert.ok(stopAt > 0, "phải tắt camera");
+  assert.ok(openAt > stopAt, "tắt camera phải chạy TRƯỚC khi mở app");
+});
