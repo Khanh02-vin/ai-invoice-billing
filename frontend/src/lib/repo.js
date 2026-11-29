@@ -226,7 +226,24 @@ export async function confirmPending(
       tiktokUrl,
     });
   } else {
-    // Không ai đặt tên → tạo quán CHƯA ĐỊNH DANH.
+    // Tự khớp quán đã định danh gần đây — NHƯNG chỉ khi có đúng MỘT ứng viên.
+    // GPS trong nhà/quán ở VN lệch 15–40 m và quán hay sát vách, nên nếu có 2
+    // quán trong 50 m thì gán bừa sẽ tính tiền quán này cho quán bên cạnh.
+    // Nhiều ứng viên → để "chưa định danh", người dùng chọn ở bước truy tìm.
+    const candidates = await nearbyPlaces(pending.lat, pending.lon, { radiusM: 50, limit: 3 });
+    const sole = candidates.length === 1 ? candidates[0] : null;
+    if (sole) {
+      place = (await db.listPlaces()).find((p) => p.id === sole.id) || null;
+      // Lần quay lại quán quen: bổ sung món nếu lần trước chưa có.
+      if (place && !place.dishes && dishes) {
+        place.dishes = dishes.trim();
+        await db.putPlace(place);
+      }
+    }
+  }
+
+  if (!place) {
+    // Không ai đặt tên (và không khớp được quán nào) → tạo quán CHƯA ĐỊNH DANH.
     // KHÔNG dùng pending.merchant_name làm tên: ở quán nhỏ đó là tên chủ tài
     // khoản ("NGUYEN VAN A"), ghi vào sẽ lặng lẽ làm sai dữ liệu.
     place = await createUnidentifiedPlace({

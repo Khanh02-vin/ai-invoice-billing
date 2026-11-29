@@ -172,3 +172,56 @@ test("đặt tên rỗng → báo lỗi, không đổi gì", async () => {
   await assert.rejects(() => identifyPlace(place.id, { name: "   " }), /Nhập tên quán/);
   assert.equal(TABLES.places[0].status, "unidentified");
 });
+
+test("lần sau: tự khớp quán đã định danh trong 50m khi chỉ có MỘT ứng viên", async () => {
+  reset();
+  TABLES.places.push({
+    id: "known1",
+    name: "Cà phê A",
+    normalized_name: "ca phe a",
+    status: "verified",
+    category: "cafe",
+    lat: 10.77,
+    lon: 106.69,
+  });
+  TABLES.pending.push({
+    id: "pend2",
+    amount: 45000,
+    party_size: 1,
+    merchant_name: "NGUYEN VAN A",
+    lat: 10.7701,
+    lon: 106.6901,
+    note: "",
+    created_at: Date.now(),
+  });
+
+  const spend = await confirmPending("pend2", {});
+
+  assert.equal(spend.place_id, "known1", "phải ghim vào quán đã biết, không tạo mới");
+  assert.equal(spend.place_name, "Cà phê A");
+  assert.equal(spend.place_status, "verified");
+  assert.equal(TABLES.places.length, 1, "không được tạo thêm quán");
+});
+
+test("có 2 quán trong 50m → KHÔNG tự gán, để chưa định danh", async () => {
+  reset();
+  TABLES.places.push(
+    { id: "a", name: "Quán A", normalized_name: "quan a", status: "verified", category: "restaurant", lat: 10.77, lon: 106.69 },
+    { id: "b", name: "Quán B", normalized_name: "quan b", status: "verified", category: "restaurant", lat: 10.7702, lon: 106.6902 },
+  );
+  TABLES.pending.push({
+    id: "pend3",
+    amount: 60000,
+    party_size: 1,
+    merchant_name: "TRAN THI B",
+    lat: 10.7701,
+    lon: 106.6901,
+    note: "",
+    created_at: Date.now(),
+  });
+
+  const spend = await confirmPending("pend3", {});
+
+  assert.equal(spend.place_status, "unidentified", "gán bừa sẽ tính tiền nhầm quán bên cạnh");
+  assert.equal(spend.place_name, "");
+});
