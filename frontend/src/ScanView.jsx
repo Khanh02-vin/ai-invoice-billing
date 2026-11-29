@@ -4,6 +4,13 @@ import { bankName } from "./banks";
 import { hasNativeDetector, makeDetector, scanImageFile, scanVideoFrame } from "./qrScan";
 import { qrPngDataUrl, qrSvg } from "./qrSvg";
 import { saveQrImage, shareQrImage } from "./lib/qrSave";
+import {
+  canPasteImage,
+  isNative,
+  pasteReceiptImage,
+  pickReceiptPhoto,
+  takeReceiptPhoto,
+} from "./lib/receiptCamera";
 import { buildVietQrPayload } from "./vietqrPayload";
 import { parseQrText } from "./lib/qrParse";
 import { cancelReminder, scheduleReminder } from "./lib/notify";
@@ -221,6 +228,7 @@ export default function ScanView({ onUse, coords, onChanged }) {
   const [draftMsg, setDraftMsg] = useState("");
   const [returnDraft, setReturnDraft] = useState(null);
   const [popupBusy, setPopupBusy] = useState(false);
+  const [pasteHint, setPasteHint] = useState(false);
 
   const loadDrafts = useCallback(() => {
     db.listPending().then((rows) => setDrafts(rows)).catch(() => {});
@@ -513,6 +521,58 @@ export default function ScanView({ onUse, coords, onChanged }) {
     }
   }
 
+  /** Chụp thẳng bằng camera native — bỏ bước lục thư viện ảnh. */
+  async function captureFromCamera(draft) {
+    setPopupBusy(true);
+    setError("");
+    try {
+      const dataUrl = await takeReceiptPhoto();
+      if (!dataUrl) {
+        setPopupBusy(false);
+        return; // người dùng huỷ
+      }
+      await finishConfirm(draft, dataUrl);
+    } catch (err) {
+      setError(err.message);
+      setPopupBusy(false);
+    }
+  }
+
+  /** Chọn ảnh có sẵn (biên lai chụp màn hình ở app ngân hàng). */
+  async function captureFromLibrary(draft) {
+    setPopupBusy(true);
+    setError("");
+    try {
+      const dataUrl = await pickReceiptPhoto();
+      if (!dataUrl) {
+        setPopupBusy(false);
+        return;
+      }
+      await finishConfirm(draft, dataUrl);
+    } catch (err) {
+      setError(err.message);
+      setPopupBusy(false);
+    }
+  }
+
+  /** Dán ảnh từ clipboard (chỉ iOS — Android không trả base64). */
+  async function pasteFromClipboard(draft) {
+    setPopupBusy(true);
+    setError("");
+    try {
+      const dataUrl = await pasteReceiptImage();
+      if (!dataUrl) {
+        setPasteHint(true);
+        setPopupBusy(false);
+        return;
+      }
+      await finishConfirm(draft, dataUrl);
+    } catch (err) {
+      setError(err.message);
+      setPopupBusy(false);
+    }
+  }
+
   async function deleteDraft(id) {
     try {
       await db.deletePending(id);
@@ -630,28 +690,67 @@ export default function ScanView({ onUse, coords, onChanged }) {
               Bấm để lưu giao dịch. Tên quán để sau — mở tab Lịch sử lúc rảnh, app
               sẽ gợi ý để bạn đặt tên.
             </p>
-            <label className="btn-primary btn-block" aria-busy={popupBusy}>
-              {popupBusy ? "Đang lưu…" : "📷 Chụp / chọn ảnh biên lai"}
-              <input
-                type="file"
-                accept="image/*"
-                className="sr-only"
-                disabled={popupBusy}
-                onChange={async (event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = "";
-                  if (!file) return;
-                  setPopupBusy(true);
-                  try {
-                    const dataUrl = await compressImage(file);
-                    await finishConfirm(returnDraft, dataUrl);
-                  } catch (err) {
-                    setError(err.message);
-                    setPopupBusy(false);
-                  }
-                }}
-              />
-            </label>
+            {isNative() ? (
+              <>
+                <button
+                  type="button"
+                  className="btn-primary btn-block"
+                  onClick={() => captureFromCamera(returnDraft)}
+                  disabled={popupBusy}
+                >
+                  {popupBusy ? "Đang lưu…" : "📷 Chụp biên lai"}
+                </button>
+                <div className="scan-actions">
+                  <button
+                    type="button"
+                    className="btn-ghost btn-small"
+                    onClick={() => captureFromLibrary(returnDraft)}
+                    disabled={popupBusy}
+                  >
+                    Chọn ảnh có sẵn
+                  </button>
+                  {canPasteImage() ? (
+                    <button
+                      type="button"
+                      className="btn-ghost btn-small"
+                      onClick={() => pasteFromClipboard(returnDraft)}
+                      disabled={popupBusy}
+                    >
+                      📋 Dán ảnh
+                    </button>
+                  ) : null}
+                </div>
+                {pasteHint ? (
+                  <p className="pay-line">
+                    Clipboard không có ảnh. Chụp màn hình biên lai rồi bấm 📋 Dán.
+                  </p>
+                ) : null}
+              </>
+            ) : (
+              // Web: chưa có plugin camera, dùng input file của trình duyệt.
+              <label className="btn-primary btn-block" aria-busy={popupBusy}>
+                {popupBusy ? "Đang lưu…" : "📷 Chụp / chọn ảnh biên lai"}
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="sr-only"
+                  disabled={popupBusy}
+                  onChange={async (event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (!file) return;
+                    setPopupBusy(true);
+                    try {
+                      const dataUrl = await compressImage(file);
+                      await finishConfirm(returnDraft, dataUrl);
+                    } catch (err) {
+                      setError(err.message);
+                      setPopupBusy(false);
+                    }
+                  }}
+                />
+              </label>
+            )}
             <button
               type="button"
               className="btn-ghost"
@@ -666,6 +765,7 @@ export default function ScanView({ onUse, coords, onChanged }) {
               onClick={() => {
                 cancelReminder();
                 setReturnDraft(null);
+                setPasteHint(false);
               }}
               disabled={popupBusy}
             >

@@ -12,6 +12,8 @@
     "@capacitor/android": "^8.6.2",
     "@capacitor/app": "^8.1.2",
     "@capacitor/app-launcher": "^8.0.1",
+    "@capacitor/camera": "^8.2.7",
+    "@capacitor/clipboard": "^8.0.1",
     "@capacitor/core": "^8.6.2",
     "@capacitor/filesystem": "^8.1.6",
     "@capacitor/ios": "^8.6.2",

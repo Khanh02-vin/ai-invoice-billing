@@ -97,6 +97,24 @@ geocode địa chỉ chữ.
 
 Vì vậy kết quả **luôn là gợi ý để chạm chọn**, app không tự lưu theo kết quả đầu tiên.
 
+## Chụp biên lai
+
+Trong popup xác nhận sau khi chuyển khoản, native dùng camera plugin (không qua
+thư viện ảnh):
+
+| Nút | Việc |
+|---|---|
+| **📷 Chụp biên lai** | Mở thẳng camera (`CameraSource.Camera`), không hiện menu chọn nguồn |
+| Chọn ảnh có sẵn | Mở thư viện (`CameraSource.Photos`) — cho biên lai chụp màn hình từ app ngân hàng |
+| **📋 Dán ảnh** | Đọc ảnh từ clipboard — **chỉ iOS** |
+
+**Vì sao dán ảnh chỉ có trên iOS:** `Clipboard.read()` trả ảnh dưới dạng
+`data:image/png;base64` trên iOS, nhưng trên Android nó dùng `coerceToText()` nên
+chỉ trả về `content://...` — không decode được trong JS. Nên nút đó bị ẩn trên
+Android thay vì cho bấm rồi báo lỗi.
+
+Trên web (không phải app native), vẫn dùng `<input type="file">` của trình duyệt.
+
 ## Tự điền số tiền khi chuyển khoản
 
 Ngân hàng Việt Nam (kể cả VCB Digibank) **không có deeplink nhận số tiền** — app
