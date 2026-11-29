@@ -68,6 +68,37 @@ function PayBlock({ result, fallbackResult, onOpenBank, draftBusy }) {
    * Ngân hàng VN không có deeplink nhận số tiền, nên đây là cách duy nhất để
    * số tiền tự điền: lưu QR → mở app ngân hàng → "Quét QR" → chọn ảnh từ thư viện.
    */
+  /**
+   * Cụm nút lưu/chia sẻ mã QR — dùng chung cho nhánh QR động và QR tĩnh, luôn
+   * nằm NGAY CẠNH nút mở ngân hàng để bấm được trước khi app chuyển đi.
+   */
+  function renderQrSaveButtons() {
+    if (!effective || !qrSrc) return null;
+    return (
+      <>
+        <div className="scan-actions">
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => saveQr(false)}
+            disabled={qrBusy}
+          >
+            {qrBusy ? "Đang lưu…" : "💾 Lưu mã QR"}
+          </button>
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => saveQr(true)}
+            disabled={qrBusy}
+          >
+            Chia sẻ
+          </button>
+        </div>
+        {qrMsg ? <p className="pay-line">{qrMsg}</p> : null}
+      </>
+    );
+  }
+
   async function saveQr(share) {
     if (!effective || !qrSrc) return;
     setQrBusy(true);
@@ -150,39 +181,18 @@ function PayBlock({ result, fallbackResult, onOpenBank, draftBusy }) {
                 {draftBusy ? "Đang mở app ngân hàng…" : "🏦 Mở app ngân hàng"}
               </button>
             ) : null}
+            {renderQrSaveButtons()}
             <p className="pay-line">
-              Ngân hàng không nhận số tiền từ app khác, nên bấm đây để lưu mã QR —
-              mở app ngân hàng, chọn “Quét QR” rồi lấy ảnh từ thư viện là số tiền
-              tự điền.
-            </p>
-            <div className="scan-actions">
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => saveQr(false)}
-                disabled={qrBusy}
-              >
-                {qrBusy ? "Đang lưu…" : "💾 Lưu mã QR"}
-              </button>
-              <button
-                type="button"
-                className="link-button"
-                onClick={() => saveQr(true)}
-                disabled={qrBusy}
-              >
-                Chia sẻ mã QR
-              </button>
-            </div>
-            {qrMsg ? <p className="pay-line">{qrMsg}</p> : null}
-            <p className="pay-line">
-              Bấm “Mở app ngân hàng”: app lưu giao dịch chờ, hẹn nhắc chụp biên lai,
-              rồi mở app. Số tài khoản và số tiền cũng được chép vào bộ nhớ tạm.
+              Ngân hàng không nhận số tiền từ app khác — lưu mã QR rồi quét ảnh đó
+              trong app ngân hàng là số tiền tự điền.
             </p>
           </details>
         </>
       ) : (
         <>
-          <p className="pay-line">Nhập số tiền để mở app ngân hàng.</p>
+          <p className="pay-line">
+            Nhập số tiền để mở app ngân hàng — hoặc lưu mã QR có sẵn số tiền.
+          </p>
           {onOpenBank && manualAmount ? (
             <button
               type="button"
@@ -198,6 +208,7 @@ function PayBlock({ result, fallbackResult, onOpenBank, draftBusy }) {
               {draftBusy ? "Đang mở…" : "🏦 Mở app ngân hàng"}
             </button>
           ) : null}
+          {manualAmount ? renderQrSaveButtons() : null}
         </>
       )}
     </div>
@@ -251,6 +262,10 @@ export default function ScanView({ onUse, coords, onChanged }) {
   const [returnDraft, setReturnDraft] = useState(null);
   const [popupBusy, setPopupBusy] = useState(false);
   const [pasteHint, setPasteHint] = useState(false);
+  // Khoá chống quét đúp: true trong lúc đã bắt được mã và đang/đã mở ngân hàng,
+  // hoặc khi đang có phiên chờ. Camera đọc 2.5 khung/giây nên không có khoá thì
+  // một tờ QR sẽ kích hoạt mở app nhiều lần liên tiếp.
+  const scanLockRef = useRef(false);
   const [pendingAmount, setPendingAmount] = useState("");
 
   const loadDrafts = useCallback(() => {
@@ -269,7 +284,9 @@ export default function ScanView({ onUse, coords, onChanged }) {
           setDrafts(rows);
           if (rows.length) {
             setDraftMsg("Đã chuyển khoản xong? Bấm “Đã chuyển” để ghi chi tiêu.");
+            // Điền sẵn số tiền của phiên để sửa nhanh nếu cần.
             setReturnDraft((cur) => cur || rows[0]);
+            setPendingAmount((cur) => cur || (rows[0].amount > 0 ? String(rows[0].amount) : ""));
           }
         })
         .catch(() => {});
@@ -279,6 +296,9 @@ export default function ScanView({ onUse, coords, onChanged }) {
   // Quét xong là chạy luôn: đọc QR → chốt GPS → tạo phiên chờ + hẹn thông báo →
   // mở app ngân hàng. Không bắt bấm thêm nút nào.
   readRef.current = async (text) => {
+    // Đã khoá (đang có phiên chờ) → bỏ qua khung hình này.
+    if (scanLockRef.current) return;
+    scanLockRef.current = true;
     setBusy(true);
     setError("");
     try {
@@ -294,7 +314,9 @@ export default function ScanView({ onUse, coords, onChanged }) {
 
       const effective = parsed.amount > 0 ? parsed : null;
       if (!effective) {
-        // QR không ghi số tiền → hỏi số tiền rồi mới mở ngân hàng.
+        // QR không ghi số tiền → dừng lại hỏi số tiền. Nhả khoá để nút
+        // "Mở app ngân hàng" phía dưới dùng được.
+        scanLockRef.current = false;
         setDraftMsg("QR này không ghi số tiền. Nhập số tiền để mở app ngân hàng.");
         return;
       }
@@ -302,6 +324,7 @@ export default function ScanView({ onUse, coords, onChanged }) {
       // Đúng luồng: quét là mở ngân hàng ngay, kèm phiên chờ + hẹn nhắc.
       await openBankOneTap(effective);
     } catch (err) {
+      scanLockRef.current = false;
       setError(err.message);
     } finally {
       setBusy(false);
@@ -313,6 +336,14 @@ export default function ScanView({ onUse, coords, onChanged }) {
     let timer = null;
     let check = null;
     let stopped = false;
+
+    // Đang có phiên chờ (vừa quét xong hoặc quay lại từ ngân hàng) → KHÔNG mở
+    // camera. Nếu không, vuốt từ VCB Digibank về app là camera quét lại chính
+    // tờ QR trên bàn và tạo thêm một phiên nữa.
+    if (drafts.length || returnDraft) {
+      setStatus("Đang có giao dịch chờ — xử lý xong mới quét tiếp.");
+      return undefined;
+    }
 
     function giveUp(message) {
       stopped = true;
@@ -382,7 +413,7 @@ export default function ScanView({ onUse, coords, onChanged }) {
       if (check) clearTimeout(check);
       stream?.getTracks().forEach((track) => track.stop());
     };
-  }, [attempt]);
+  }, [attempt, drafts.length, returnDraft]);
 
   async function onPickFile(event) {
     const file = event.target.files?.[0];
@@ -535,9 +566,10 @@ export default function ScanView({ onUse, coords, onChanged }) {
   // Bước 4: xác nhận giao dịch (tạo spend + ghim địa điểm) rồi gắn ảnh biên lai.
   // Luôn có bằng chứng: ảnh camera (chụp màn hình ngân hàng) hoặc hóa đơn tự động.
   async function finishConfirm(d, photoDataUrl) {
-    // Phiên "Mở NH tự quét" không có số tiền (app không đọc được QR) → bắt nhập.
+    // Ô nhập luôn được điền sẵn số của phiên (nếu có), nên giá trị trong ô là
+    // nguồn đúng nhất — người dùng có thể đã sửa vì quét nhầm mã hoặc trả khác.
     const manual = Number(String(pendingAmount).replace(/\D/g, ""));
-    const amount = d.amount > 0 ? d.amount : manual;
+    const amount = manual || (d.amount > 0 ? d.amount : 0);
     if (!amount) {
       setError("Nhập số tiền đã chuyển trước khi lưu.");
       return;
@@ -608,7 +640,7 @@ export default function ScanView({ onUse, coords, onChanged }) {
 
       loadDrafts();
       setReturnDraft(pending);
-      setPendingAmount("");
+      setPendingAmount(pending.amount > 0 ? String(pending.amount) : "");
 
       // Mở app ĐÃ cấu hình ở tab Tài khoản (nếu có).
       const bankBin = (await db.getSetting("bank_bin", "")) || "";
@@ -804,24 +836,29 @@ export default function ScanView({ onUse, coords, onChanged }) {
         <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Xác nhận đã chuyển khoản">
           <div className="modal-card">
             <h2>💸 Bạn đã chuyển khoản xong?</h2>
-            {returnDraft.amount > 0 ? (
+            {/* Luôn cho sửa số tiền: quét nhầm mã hoặc cần trả số khác là chuyện
+                bình thường, và luồng động không có bước xem trước nào. */}
+            <label className="pay-line">
+              Số tiền đã chuyển
+              <input
+                type="text"
+                inputMode="numeric"
+                value={pendingAmount}
+                onChange={(e) => setPendingAmount(e.target.value)}
+                placeholder={
+                  returnDraft.amount > 0
+                    ? fmtVnd(returnDraft.amount)
+                    : "Nhập số tiền (VND)"
+                }
+                disabled={popupBusy}
+              />
+            </label>
+            {returnDraft.amount > 0 && !pendingAmount ? (
               <p className="pay-line">
                 {fmtVnd(returnDraft.amount)}
                 {returnDraft.account ? ` · tới ${returnDraft.account}` : ""}
               </p>
-            ) : (
-              <label className="pay-line">
-                Số tiền đã chuyển
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={pendingAmount}
-                  onChange={(e) => setPendingAmount(e.target.value)}
-                  placeholder="Nhập số tiền (VND)"
-                  disabled={popupBusy}
-                />
-              </label>
-            )}
+            ) : null}
             <p className="pay-line">
               Bấm để lưu giao dịch. Tên quán để sau — mở tab Lịch sử lúc rảnh, app
               sẽ gợi ý để bạn đặt tên.
@@ -899,14 +936,19 @@ export default function ScanView({ onUse, coords, onChanged }) {
               type="button"
               className="link-button"
               onClick={() => {
+                // Huỷ phiên: xoá khỏi IndexedDB luôn, không để lại rác trong
+                // Lịch sử hay danh sách giao dịch chờ.
                 cancelReminder();
+                db.deletePending(returnDraft.id).catch(() => {});
                 setReturnDraft(null);
                 setPasteHint(false);
                 setPendingAmount("");
+                loadDrafts();
+                setDraftMsg("Đã huỷ phiên. Chưa ghi gì vào lịch sử chi tiêu.");
               }}
               disabled={popupBusy}
             >
-              Chưa chuyển / Bỏ qua
+              🗑 Huỷ phiên này
             </button>
             <p className="pay-line">
               Muốn thêm ảnh màn hình thật của ngân hàng sau? Vào Lịch sử, bấm 📸 bên
