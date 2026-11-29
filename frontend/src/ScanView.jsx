@@ -83,12 +83,17 @@ function PayBlock({ result, fallbackResult, onOpenBank, draftBusy }) {
       const out = share ? await shareQrImage(png) : await saveQrImage(png);
       if (share) {
         setQrMsg(out.shared ? "Đã chia sẻ mã QR." : "Chưa chia sẻ được — thử lưu ảnh.");
-      } else {
+      } else if (out.reason === "share-sheet") {
+        // iOS: không có API ghi thẳng vào Thư viện ảnh, phải qua share sheet.
         setQrMsg(
-          out.saved
-            ? "Đã lưu ảnh QR. Mở app ngân hàng → Quét QR → chọn ảnh từ thư viện."
-            : "Chưa lưu được ảnh QR.",
+          "Chọn “Lưu vào Ảnh” trong bảng chia sẻ vừa hiện, rồi mở app ngân hàng → Quét QR → chọn ảnh.",
         );
+      } else if (out.saved) {
+        setQrMsg("Đã lưu ảnh QR vào Thư viện ảnh. Mở app ngân hàng → Quét QR → chọn ảnh.");
+      } else if (out.reason === "cancelled") {
+        setQrMsg("Đã huỷ — ảnh QR chưa được lưu.");
+      } else {
+        setQrMsg("Chưa lưu được ảnh QR.");
       }
     } catch (err) {
       setQrMsg(err.message);

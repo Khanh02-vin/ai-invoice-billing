@@ -24,8 +24,11 @@ function fileName() {
 
 /**
  * Lưu ảnh QR vào thư viện ảnh.
- * iOS: Filesystem "Documents" rồi share sheet có "Lưu vào Ảnh".
- * Android: ghi vào thư mục Pictures/QuanhTa.
+ * iOS: KHÔNG có API ghi thẳng vào Thư viện ảnh từ Filesystem, nên phải đi qua
+ *      share sheet ("Lưu vào Ảnh"). Ghi file vào Cache (sandbox) rồi Share.share.
+ *      Đó là lý do Info.plist cần NSPhotoLibraryAddUsageDescription — hệ thống hỏi
+ *      quyền khi người dùng chọn "Lưu vào Ảnh" trong share sheet.
+ * Android: ghi vào thư mục Pictures/QuanhTa (hiện trong app Thư viện ảnh).
  *
  * @param {string} dataUrl PNG data URL
  * @returns {Promise<{saved: boolean, reason?: string, uri?: string}>}
@@ -44,11 +47,32 @@ export async function saveQrImage(dataUrl) {
     }
   }
 
+  // iOS: ghi thẳng vào Documents là SAI — đó là sandbox của app, app ngân hàng
+  // không đọc được. Phải đưa qua share sheet để người dùng chọn "Lưu vào Ảnh".
+  if (Capacitor.getPlatform() === "ios") {
+    try {
+      const written = await Filesystem.writeFile({
+        path: fileName(),
+        data: stripDataUrl(dataUrl),
+        directory: Directory.Cache,
+      });
+      await Share.share({
+        title: "Mã VietQR",
+        text: "Lưu vào Ảnh rồi mở app ngân hàng → Quét QR → chọn ảnh từ thư viện.",
+        url: written.uri,
+      });
+      return { saved: true, reason: "share-sheet" };
+    } catch {
+      return { saved: false, reason: "cancelled" };
+    }
+  }
+
+  // Android: Pictures/QuanhTa hiện ngay trong app Thư viện ảnh.
   try {
     const result = await Filesystem.writeFile({
       path: `QuanhTa/${fileName()}`,
       data: stripDataUrl(dataUrl),
-      directory: Directory.Documents,
+      directory: Directory.ExternalStorage,
       recursive: true,
     });
     return { saved: true, uri: result.uri };
