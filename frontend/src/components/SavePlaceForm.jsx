@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { categoryLabel } from "../labels";
+import { categoryLabel, tiktokSearchUrl } from "../labels";
 import { categoryFromText } from "../lib/category";
-import { savePlace } from "../lib/repo";
+import { reverseGeocode, savePlace } from "../lib/repo";
 
 const CATEGORY_ORDER = ["cafe", "restaurant", "drink", "bakery", "bar", "other"];
 
@@ -30,6 +30,9 @@ export default function SavePlaceForm({ coords, onSaved, onCancel }) {
   const [dishes, setDishes] = useState("");
   const [tiktokUrl, setTiktokUrl] = useState("");
   const [category, setCategory] = useState("other");
+  const [address, setAddress] = useState("");
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const [lookupNote, setLookupNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -38,6 +41,41 @@ export default function SavePlaceForm({ coords, onSaved, onCancel }) {
   function onNameOrDishes(nextName, nextDishes) {
     const guess = categoryFromText(nextName, nextDishes);
     if (guess !== "other") setCategory(guess);
+  }
+
+  /**
+   * Hỏi OSM xem toạ độ hiện tại là quán gì.
+   * Chỉ tự điền khi OSM thật sự có POI — không thì để trống cho người dùng tự
+   * nhập, vì đoán tên từ tên đường sẽ ghi sai quán.
+   */
+  async function lookupFromGps() {
+    setLookupBusy(true);
+    setLookupNote("");
+    setError("");
+    try {
+      const pos = coords?.exact
+        ? { lat: coords.lat, lon: coords.lon }
+        : await getPosition();
+      if (!pos) {
+        setLookupNote("Không lấy được vị trí — bật định vị rồi thử lại.");
+        return;
+      }
+      const found = await reverseGeocode(pos.lat, pos.lon);
+      if (found.name) {
+        setName(found.name);
+        onNameOrDishes(found.name, dishes);
+      }
+      if (found.address) setAddress(found.address);
+      setLookupNote(
+        found.isPoi
+          ? `Tìm thấy trên bản đồ: ${found.name}`
+          : "Không có quán nào trên bản đồ tại vị trí này — tự nhập tên giúp mình.",
+      );
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLookupBusy(false);
+    }
   }
 
   async function submit(event) {
@@ -57,7 +95,7 @@ export default function SavePlaceForm({ coords, onSaved, onCancel }) {
       const place = await savePlace({
         name: trimmed,
         category,
-        address: "",
+        address,
         lat: pos?.lat ?? null,
         lon: pos?.lon ?? null,
         dishes,
@@ -67,6 +105,8 @@ export default function SavePlaceForm({ coords, onSaved, onCancel }) {
       setName("");
       setDishes("");
       setTiktokUrl("");
+      setAddress("");
+      setLookupNote("");
       setCategory("other");
       if (onSaved) onSaved(place);
     } catch (err) {
@@ -86,6 +126,18 @@ export default function SavePlaceForm({ coords, onSaved, onCancel }) {
       </div>
 
       <form className="save-place-form" onSubmit={submit}>
+        <div className="gps-row">
+          <button
+            type="button"
+            className="btn-ghost btn-small"
+            onClick={lookupFromGps}
+            disabled={lookupBusy || busy}
+          >
+            {lookupBusy ? "Đang tra bản đồ…" : "📍 Điền tên từ vị trí hiện tại"}
+          </button>
+          {lookupNote ? <span className="gps-note">{lookupNote}</span> : null}
+        </div>
+
         <label>
           Tên quán
           <input
@@ -136,6 +188,19 @@ export default function SavePlaceForm({ coords, onSaved, onCancel }) {
             maxLength={500}
           />
         </label>
+        {name.trim() ? (
+          <p className="pay-line">
+            Không nhớ link?{" "}
+            <a
+              className="place-link"
+              href={tiktokSearchUrl(name)}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Tìm video TikTok về “{name.trim()}”
+            </a>
+          </p>
+        ) : null}
 
         <p className="pay-line">
           {located

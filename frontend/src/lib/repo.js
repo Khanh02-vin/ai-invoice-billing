@@ -297,16 +297,36 @@ export async function discoverPlaces({ lat, lon, radiusKm = DEFAULT_RADIUS_KM, c
   return { priced: priced.slice(0, limit), unpriced: unpriced.slice(0, limit), bands };
 }
 
-/** Tra địa chỉ từ toạ độ (Nominatim). Cần mạng; lỗi mạng thì trả chuỗi rỗng. */
+/**
+ * Tra ngược toạ độ → tên địa điểm (Nominatim/OSM). Cần mạng.
+ *
+ * Chỉ trả tên khi OSM thật sự có POI tại toạ độ đó. Quán nhỏ không có trên OSM
+ * thì `name` rỗng — không đoán bừa tên từ tên đường.
+ *
+ * @returns {Promise<{name: string, address: string, isPoi: boolean}>}
+ */
 export async function reverseGeocode(lat, lon) {
-  if (lat == null || lon == null) return "";
+  const empty = { name: "", address: "", isPoi: false };
+  if (lat == null || lon == null) return empty;
   try {
-    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}`;
+    const url =
+      "https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18" +
+      `&addressdetails=1&accept-language=vi&lat=${lat}&lon=${lon}`;
     const res = await fetch(url, { headers: { Accept: "application/json" } });
-    if (!res.ok) return "";
+    if (!res.ok) return empty;
+
     const data = await res.json();
-    return data?.display_name || "";
+    // `name` chỉ có khi toạ độ trúng một POI (quán, cửa hàng, toà nhà có tên).
+    // Không có name thì chỉ còn tên đường — không dùng làm tên quán.
+    const name = (data?.name || "").trim();
+    const addr = data?.address || {};
+    const street = addr.road || addr.pedestrian || addr.footway || "";
+    return {
+      name,
+      address: data?.display_name || "",
+      isPoi: Boolean(name) && name !== street,
+    };
   } catch {
-    return "";
+    return empty;
   }
 }

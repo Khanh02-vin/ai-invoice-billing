@@ -727,3 +727,6 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .save-place-form label { display: flex; flex-direction: column; gap: 4px; }
 .field-hint { color: var(--text-dim); font-weight: 400; font-size: var(--fs-xs); }
 .place-dishes { font-size: var(--fs-xs); color: var(--text-dim); margin: 2px 0 0; }
+
+.gps-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.gps-note { font-size: var(--fs-xs); color: var(--text-dim); }
