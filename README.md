@@ -97,17 +97,32 @@ geocode địa chỉ chữ.
 
 Vì vậy kết quả **luôn là gợi ý để chạm chọn**, app không tự lưu theo kết quả đầu tiên.
 
-## Hai cách trả tiền ở quầy
+## Luồng trả tiền
 
-Tab **Quét QR** có hai lối, chọn theo tình huống:
+Quét mã là chạy tiếp luôn, không cần bấm thêm:
 
-| Lối | Khi nào dùng | Đánh đổi |
-|---|---|---|
-| **Khung quét QR** (chính) | Quán có mã QR gắn số tiền, hoặc quán mới cần lấy `raw_qr_name` làm manh mối | Quét 2 lần (Quanh Ta + ngân hàng) |
-| **🏦 Mở NH tự quét** | Trả tiền nhanh, đứng ở quầy | Quét 1 lần, nhưng **app không biết số tiền** → phải nhập tay lúc chụp biên lai |
+```
+Quét QR  →  đọc số tiền / ngân hàng / STK
+         →  chốt GPS ngay lúc quét
+         →  tạo phiên chờ + hẹn thông báo 60s
+         →  MỞ APP NGÂN HÀNG ngay
+         ↓
+   [bạn chuyển khoản trong app ngân hàng]
+         ↓
+   60s sau: 📱 thông báo nhắc chụp biên lai
+         ↓
+   bấm vào → 📷 camera mở thẳng → chụp → lưu ảnh + GPS
+```
 
-Nút "Mở NH tự quét" chốt GPS ngay lúc bấm, tạo phiên chờ với `amount: 0`, hẹn nhắc
-60 giây rồi mở app ngân hàng đã cấu hình ở tab Tài khoản.
+QR **không ghi số tiền** thì app dừng lại hỏi số tiền trước, rồi mới mở ngân hàng.
+
+Có thêm nút **🏦 Mở NH tự quét** cho trường hợp muốn quét QR một lần ngay trong app
+ngân hàng: chốt GPS, tạo phiên chờ `amount: 0`, hẹn nhắc, mở app. Đổi lại app không
+biết số tiền nên popup sau đó sẽ hỏi.
+
+**Lưu ý:** app ngân hàng không nhận số tiền qua deeplink (không ngân hàng VN nào có),
+nên số tiền vẫn phải nhập trong app ngân hàng. Muốn tự điền thì dùng **💾 Lưu mã QR**
+rồi quét ảnh đó trong app ngân hàng.
 
 **Popup xác nhận sẽ bắt nhập số tiền** khi phiên không có số — không bao giờ lưu một
 khoản chi 0 đồng vào lịch sử. Test `bankOnly.test.mjs` khoá hành vi này.

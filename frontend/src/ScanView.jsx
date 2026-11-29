@@ -181,7 +181,24 @@ function PayBlock({ result, fallbackResult, onOpenBank, draftBusy }) {
           </details>
         </>
       ) : (
-        <p className="pay-line">Nhập số tiền để hiện mã chuyển khoản.</p>
+        <>
+          <p className="pay-line">Nhập số tiền để mở app ngân hàng.</p>
+          {onOpenBank && manualAmount ? (
+            <button
+              type="button"
+              className="btn-primary pay-open"
+              onClick={() =>
+                onOpenBank({
+                  ...base,
+                  amount: Number(manualAmount.replace(/\D/g, "")),
+                })
+              }
+              disabled={draftBusy}
+            >
+              {draftBusy ? "Đang mở…" : "🏦 Mở app ngân hàng"}
+            </button>
+          ) : null}
+        </>
       )}
     </div>
   );
@@ -259,14 +276,31 @@ export default function ScanView({ onUse, coords, onChanged }) {
     });
   }, []);
 
+  // Quét xong là chạy luôn: đọc QR → chốt GPS → tạo phiên chờ + hẹn thông báo →
+  // mở app ngân hàng. Không bắt bấm thêm nút nào.
   readRef.current = async (text) => {
     setBusy(true);
     setError("");
     try {
-      const pos = coords?.exact ? { lat: coords.lat, lon: coords.lon } : await getPosition();
+      const pos = scanPos || (coords?.exact ? { lat: coords.lat, lon: coords.lon } : await getPosition());
       setScanPos(pos);
-      setResult(parseQrText(text));
+      const parsed = parseQrText(text);
+      setResult(parsed);
       setStatus("");
+
+      if (!pos?.lat || !pos?.lon) {
+        setError("Chưa lấy được vị trí — bật định vị để lưu địa chỉ chi tiêu.");
+      }
+
+      const effective = parsed.amount > 0 ? parsed : null;
+      if (!effective) {
+        // QR không ghi số tiền → hỏi số tiền rồi mới mở ngân hàng.
+        setDraftMsg("QR này không ghi số tiền. Nhập số tiền để mở app ngân hàng.");
+        return;
+      }
+
+      // Đúng luồng: quét là mở ngân hàng ngay, kèm phiên chờ + hẹn nhắc.
+      await openBankOneTap(effective);
     } catch (err) {
       setError(err.message);
     } finally {
