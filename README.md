@@ -40,6 +40,34 @@ Trọng số là giả thuyết ban đầu, **chưa được hiệu chỉnh bằ
 
 Không có AI/LLM trong luồng này. Chỉ lọc, xếp hạng và thống kê.
 
+## Đưa quán từ TikTok/Facebook vào app
+
+TikTok và Facebook **không có API tra cứu địa điểm** (Facebook đóng `search?type=place`
+từ 2018, TikTok không có endpoint tìm kiếm nào). Nên app dùng cách thủ công có kiểm soát:
+
+```
+Gõ tên quán  →  bấm "tìm trên TikTok"  →  xem video, món, địa chỉ
+                                              ↓
+                          copy địa chỉ, dán vào ô Địa chỉ
+                                              ↓
+                    "Tìm toạ độ từ địa chỉ" (Nominatim, miễn phí)
+                                              ↓
+                            chạm chọn đúng vị trí  →  Lưu
+```
+
+Nếu đang đứng tại quán: dùng **"📍 Điền tên từ vị trí hiện tại"** — GPS chính xác hơn
+geocode địa chỉ chữ.
+
+**Độ chính xác geocode phụ thuộc cách viết** (đã thử thực tế):
+
+| Địa chỉ nhập | Kết quả |
+|---|---|
+| `146 Pasteur, Ho Chi Minh City` | ✅ đúng số nhà |
+| `Bun bo Hue Nguyen Du Ho Chi Minh` | ✅ đúng quán |
+| `Pasteur, Quan 1, Ho Chi Minh` | ❌ không tìm thấy |
+
+Vì vậy kết quả **luôn là gợi ý để chạm chọn**, app không tự lưu theo kết quả đầu tiên.
+
 ## Nhắc chụp biên lai
 
 App ngân hàng **không thể** gọi sang app khác khi chuyển khoản xong — cả iOS lẫn Android

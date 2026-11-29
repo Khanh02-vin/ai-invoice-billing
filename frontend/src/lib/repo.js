@@ -298,6 +298,43 @@ export async function discoverPlaces({ lat, lon, radiusKm = DEFAULT_RADIUS_KM, c
 }
 
 /**
+ * Tra địa chỉ chữ → toạ độ (Nominatim/OSM). Cần mạng, không cần API key.
+ *
+ * Dùng khi bạn copy địa chỉ quán từ TikTok/Facebook lúc đang ở nhà, rồi dán vào
+ * app — không phải lúc đứng trước quán.
+ *
+ * Độ chính xác phụ thuộc cách viết (đã thử thực tế):
+ *   "146 Pasteur, Ho Chi Minh City"     → đúng số nhà
+ *   "Bun bo Hue Nguyen Du Ho Chi Minh"  → đúng quán
+ *   "Pasteur, Quan 1, Ho Chi Minh"      → KHÔNG tìm thấy
+ * Nên kết quả luôn là GỢI Ý để người dùng xác nhận, không tự lưu.
+ *
+ * @returns {Promise<Array<{name, address, lat, lon}>>} tối đa 3 kết quả
+ */
+export async function geocodeAddress(text, limit = 3) {
+  const query = (text || "").trim();
+  if (!query) return [];
+  try {
+    const url =
+      "https://nominatim.openstreetmap.org/search?format=jsonv2" +
+      `&accept-language=vi&limit=${limit}&q=${encodeURIComponent(query)}`;
+    const res = await fetch(url, { headers: { Accept: "application/json" } });
+    if (!res.ok) return [];
+    const rows = await res.json();
+    return (rows || [])
+      .map((row) => ({
+        name: (row.name || "").trim(),
+        address: row.display_name || "",
+        lat: Number(row.lat),
+        lon: Number(row.lon),
+      }))
+      .filter((row) => Number.isFinite(row.lat) && Number.isFinite(row.lon));
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Tra ngược toạ độ → tên địa điểm (Nominatim/OSM). Cần mạng.
  *
  * Chỉ trả tên khi OSM thật sự có POI tại toạ độ đó. Quán nhỏ không có trên OSM
