@@ -51,6 +51,8 @@
 	<string>Ghi vị trí nơi bạn đã chi tiêu để ghim lên bản đồ.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Chọn ảnh biên lai có sẵn trong thư viện ảnh.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Lưu mã VietQR vào thư viện ảnh để quét trong app ngân hàng.</string>
 	<!-- canOpenURL chỉ trả về true cho scheme khai ở đây; thiếu là nút "Mở app
 	     ngân hàng" không mở được trên iOS. Danh sách khớp BANK_APPS ở banks.js. -->
 	<key>LSApplicationQueriesSchemes</key>

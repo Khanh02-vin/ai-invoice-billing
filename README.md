@@ -97,6 +97,24 @@ geocode địa chỉ chữ.
 
 Vì vậy kết quả **luôn là gợi ý để chạm chọn**, app không tự lưu theo kết quả đầu tiên.
 
+## Tự điền số tiền khi chuyển khoản
+
+Ngân hàng Việt Nam (kể cả VCB Digibank) **không có deeplink nhận số tiền** — app
+không thể mở ngân hàng với số tiền điền sẵn. Cách duy nhất là dùng VietQR:
+
+```
+Quét QR → đọc số tiền → bấm "💾 Lưu mã QR"
+   ↓
+Mở app ngân hàng → "Quét QR" → "Chọn ảnh từ thư viện"
+   ↓
+Số tài khoản + số tiền + nội dung tự điền 100%
+   ↓
+Chỉ còn bấm xác nhận chuyển
+```
+
+Mã QR do app sinh ra đã có sẵn số tiền trong tag 54 (chuẩn EMVCo), nên máy quét
+của ngân hàng đọc ra là điền đúng. Có thêm nút "Chia sẻ mã QR" để gửi qua Zalo.
+
 ## Tìm theo món & gợi ý tương tự
 
 Ô tìm kiếm ở tab Khám phá khớp **cả tên quán lẫn tên món**:

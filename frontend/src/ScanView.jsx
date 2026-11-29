@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { compressImage, dataUrlToBlob, fmtVnd } from "./api";
 import { bankName } from "./banks";
 import { hasNativeDetector, makeDetector, scanImageFile, scanVideoFrame } from "./qrScan";
-import { qrSvg } from "./qrSvg";
+import { qrPngDataUrl, qrSvg } from "./qrSvg";
+import { saveQrImage, shareQrImage } from "./lib/qrSave";
 import { buildVietQrPayload } from "./vietqrPayload";
 import { parseQrText } from "./lib/qrParse";
 import { cancelReminder, scheduleReminder } from "./lib/notify";
@@ -24,6 +25,8 @@ function getPosition() {
 function PayBlock({ result, fallbackResult, onOpenBank, draftBusy }) {
   const base = result || fallbackResult;
   const [manualAmount, setManualAmount] = useState("");
+  const [qrMsg, setQrMsg] = useState("");
+  const [qrBusy, setQrBusy] = useState(false);
   const amount = result?.amount ?? (manualAmount ? Number(manualAmount.replace(/\D/g, "")) : 0);
   const effective = amount > 0 ? { ...base, amount } : null;
   const bank = bankName(base?.bank_bin);
@@ -49,6 +52,41 @@ function PayBlock({ result, fallbackResult, onOpenBank, draftBusy }) {
       await navigator.clipboard.writeText(text);
     } catch {
       /* trình duyệt cũ / không có quyền — người dùng tự chép */
+    }
+  }
+
+  /**
+   * Lưu/chia sẻ mã QR có sẵn số tiền.
+   *
+   * Ngân hàng VN không có deeplink nhận số tiền, nên đây là cách duy nhất để
+   * số tiền tự điền: lưu QR → mở app ngân hàng → "Quét QR" → chọn ảnh từ thư viện.
+   */
+  async function saveQr(share) {
+    if (!effective || !qrSrc) return;
+    setQrBusy(true);
+    setQrMsg("");
+    try {
+      const payload = buildVietQrPayload({
+        bankBin: base.bank_bin,
+        account: effective.account,
+        amount: effective.amount,
+        content: effective.merchant_name || "",
+      });
+      const png = qrPngDataUrl(payload, 720);
+      const out = share ? await shareQrImage(png) : await saveQrImage(png);
+      if (share) {
+        setQrMsg(out.shared ? "Đã chia sẻ mã QR." : "Chưa chia sẻ được — thử lưu ảnh.");
+      } else {
+        setQrMsg(
+          out.saved
+            ? "Đã lưu ảnh QR. Mở app ngân hàng → Quét QR → chọn ảnh từ thư viện."
+            : "Chưa lưu được ảnh QR.",
+        );
+      }
+    } catch (err) {
+      setQrMsg(err.message);
+    } finally {
+      setQrBusy(false);
     }
   }
 
@@ -101,8 +139,32 @@ function PayBlock({ result, fallbackResult, onOpenBank, draftBusy }) {
               </button>
             ) : null}
             <p className="pay-line">
-              Bấm một lần: app lưu giao dịch chờ, hẹn nhắc chụp biên lai, rồi mở app
-              ngân hàng. Số tài khoản và số tiền cũng được chép sẵn vào bộ nhớ tạm.
+              Ngân hàng không nhận số tiền từ app khác, nên bấm đây để lưu mã QR —
+              mở app ngân hàng, chọn “Quét QR” rồi lấy ảnh từ thư viện là số tiền
+              tự điền.
+            </p>
+            <div className="scan-actions">
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => saveQr(false)}
+                disabled={qrBusy}
+              >
+                {qrBusy ? "Đang lưu…" : "💾 Lưu mã QR"}
+              </button>
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => saveQr(true)}
+                disabled={qrBusy}
+              >
+                Chia sẻ mã QR
+              </button>
+            </div>
+            {qrMsg ? <p className="pay-line">{qrMsg}</p> : null}
+            <p className="pay-line">
+              Bấm “Mở app ngân hàng”: app lưu giao dịch chờ, hẹn nhắc chụp biên lai,
+              rồi mở app. Số tài khoản và số tiền cũng được chép vào bộ nhớ tạm.
             </p>
           </details>
         </>
