@@ -97,6 +97,24 @@ geocode địa chỉ chữ.
 
 Vì vậy kết quả **luôn là gợi ý để chạm chọn**, app không tự lưu theo kết quả đầu tiên.
 
+## Hai cách trả tiền ở quầy
+
+Tab **Quét QR** có hai lối, chọn theo tình huống:
+
+| Lối | Khi nào dùng | Đánh đổi |
+|---|---|---|
+| **Khung quét QR** (chính) | Quán có mã QR gắn số tiền, hoặc quán mới cần lấy `raw_qr_name` làm manh mối | Quét 2 lần (Quanh Ta + ngân hàng) |
+| **🏦 Mở NH tự quét** | Trả tiền nhanh, đứng ở quầy | Quét 1 lần, nhưng **app không biết số tiền** → phải nhập tay lúc chụp biên lai |
+
+Nút "Mở NH tự quét" chốt GPS ngay lúc bấm, tạo phiên chờ với `amount: 0`, hẹn nhắc
+60 giây rồi mở app ngân hàng đã cấu hình ở tab Tài khoản.
+
+**Popup xác nhận sẽ bắt nhập số tiền** khi phiên không có số — không bao giờ lưu một
+khoản chi 0 đồng vào lịch sử. Test `bankOnly.test.mjs` khoá hành vi này.
+
+Lưu ý: hầu hết app ngân hàng VN không có deeplink mở thẳng camera quét QR, nên sau khi
+mở app bạn vẫn phải chạm thêm 1 lần vào biểu tượng QR trong app đó.
+
 ## Chụp biên lai
 
 Trong popup xác nhận sau khi chuyển khoản, native dùng camera plugin (không qua

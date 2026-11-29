@@ -229,6 +229,7 @@ export default function ScanView({ onUse, coords, onChanged }) {
   const [returnDraft, setReturnDraft] = useState(null);
   const [popupBusy, setPopupBusy] = useState(false);
   const [pasteHint, setPasteHint] = useState(false);
+  const [pendingAmount, setPendingAmount] = useState("");
 
   const loadDrafts = useCallback(() => {
     db.listPending().then((rows) => setDrafts(rows)).catch(() => {});
@@ -495,14 +496,25 @@ export default function ScanView({ onUse, coords, onChanged }) {
   // Bước 4: xác nhận giao dịch (tạo spend + ghim địa điểm) rồi gắn ảnh biên lai.
   // Luôn có bằng chứng: ảnh camera (chụp màn hình ngân hàng) hoặc hóa đơn tự động.
   async function finishConfirm(d, photoDataUrl) {
+    // Phiên "Mở NH tự quét" không có số tiền (app không đọc được QR) → bắt nhập.
+    const manual = Number(String(pendingAmount).replace(/\D/g, ""));
+    const amount = d.amount > 0 ? d.amount : manual;
+    if (!amount) {
+      setError("Nhập số tiền đã chuyển trước khi lưu.");
+      return;
+    }
     setPopupBusy(true);
     setError("");
     try {
-      const evidence = photoDataUrl || (await makeAutoReceipt(d));
+      const evidence = photoDataUrl || (await makeAutoReceipt({ ...d, amount }));
       await cancelReminder();
       // Ghi trước, định danh sau: không truyền tên nào → tạo quán chưa định danh.
       // Tên trên QR ở quán nhỏ là tên chủ tài khoản ("NGUYEN VAN A"), không phải
       // tên quán, nên không được dùng làm tên.
+      if (d.amount !== amount) {
+        // Ghi số tiền người dùng vừa nhập vào phiên trước khi chốt.
+        await db.putPending({ ...d, amount });
+      }
       const spend = await confirmPending(d.id, {});
       if (spend?.id) await attachReceipt(spend.id, dataUrlToBlob(evidence));
       setDraftMsg(
@@ -518,6 +530,62 @@ export default function ScanView({ onUse, coords, onChanged }) {
       setReturnDraft(null);
     } finally {
       setPopupBusy(false);
+    }
+  }
+
+  /**
+   * "Mở NH tự quét": trả tiền nhanh ở quầy, chỉ quét QR MỘT lần trong app ngân
+   * hàng. Đổi lại app không đọc được số tiền và tên người nhận, nên phiên chờ
+   * không có amount — popup sau đó sẽ hỏi số tiền.
+   */
+  async function startBankOnly() {
+    setDraftBusy(true);
+    setDraftMsg("");
+    setError("");
+    try {
+      // Chốt GPS NGAY lúc bấm — đây là lúc đang đứng ở quầy.
+      const pos = scanPos || (coords?.exact ? { lat: coords.lat, lon: coords.lon } : await getPosition());
+      if (!pos?.lat || !pos?.lon) {
+        setError("Chưa lấy được vị trí. Bật định vị rồi thử lại.");
+        return;
+      }
+      const delay = (await db.getSetting("notif_delay", 60)) ?? 60;
+      const pending = {
+        id: db.newId(),
+        amount: 0,               // chưa biết — hỏi ở popup xác nhận
+        party_size: 1,
+        merchant_name: "",
+        bank_bin: "",
+        account: "",
+        lat: pos.lat,
+        lon: pos.lon,
+        note: "",
+        source: "bank-only",
+        scheduled_at: delay > 0 ? Date.now() + delay * 1000 : null,
+        created_at: Date.now(),
+      };
+      await db.putPending(pending);
+      const scheduled = delay > 0 ? await scheduleReminder(pending, delay) : false;
+
+      loadDrafts();
+      setReturnDraft(pending);
+      setPendingAmount("");
+
+      // Mở app ĐÃ cấu hình ở tab Tài khoản (nếu có).
+      const bankBin = (await db.getSetting("bank_bin", "")) || "";
+      const launch = await openBankApp(bankBin);
+      setDraftMsg(
+        [
+          launch.opened ? "Đã mở app ngân hàng — quét mã ở đó rồi quay lại." : "Mở app ngân hàng rồi quét mã.",
+          scheduled ? `Sau ${delay}s app sẽ nhắc chụp biên lai.` : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+      );
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDraftBusy(false);
     }
   }
 
@@ -596,6 +664,21 @@ export default function ScanView({ onUse, coords, onChanged }) {
             <div className="scan-corners" aria-hidden="true" />
           </div>
         )}
+
+        <div className="scan-actions bank-only">
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={startBankOnly}
+            disabled={draftBusy}
+          >
+            {draftBusy ? "Đang mở…" : "🏦 Mở NH tự quét (trả tiền nhanh)"}
+          </button>
+        </div>
+        <p className="scan-hint">
+          Chỉ quét QR một lần trong app ngân hàng. Đổi lại app không đọc được số
+          tiền — sẽ hỏi bạn lúc chụp biên lai.
+        </p>
 
         <p className="scan-status" role="status" aria-live="polite">
           {draftMsg || error || status}
@@ -682,10 +765,24 @@ export default function ScanView({ onUse, coords, onChanged }) {
         <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Xác nhận đã chuyển khoản">
           <div className="modal-card">
             <h2>💸 Bạn đã chuyển khoản xong?</h2>
-            <p className="pay-line">
-              {fmtVnd(returnDraft.amount)}
-              {returnDraft.account ? ` · tới ${returnDraft.account}` : ""}
-            </p>
+            {returnDraft.amount > 0 ? (
+              <p className="pay-line">
+                {fmtVnd(returnDraft.amount)}
+                {returnDraft.account ? ` · tới ${returnDraft.account}` : ""}
+              </p>
+            ) : (
+              <label className="pay-line">
+                Số tiền đã chuyển
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={pendingAmount}
+                  onChange={(e) => setPendingAmount(e.target.value)}
+                  placeholder="Nhập số tiền (VND)"
+                  disabled={popupBusy}
+                />
+              </label>
+            )}
             <p className="pay-line">
               Bấm để lưu giao dịch. Tên quán để sau — mở tab Lịch sử lúc rảnh, app
               sẽ gợi ý để bạn đặt tên.
@@ -766,6 +863,7 @@ export default function ScanView({ onUse, coords, onChanged }) {
                 cancelReminder();
                 setReturnDraft(null);
                 setPasteHint(false);
+                setPendingAmount("");
               }}
               disabled={popupBusy}
             >
