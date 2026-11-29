@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import AccountView from "./AccountView";
 import History from "./History";
 import MapView from "./components/MapView";
+import SavePlaceForm from "./components/SavePlaceForm";
 import ScanView from "./ScanView";
 import { fmtVnd, SPEND_LABEL } from "./api";
 import { CATEGORY_LABELS, categoryLabel, distanceText, openTiktok, tiktokSearchUrl } from "./labels";
@@ -80,6 +81,14 @@ function PlaceCard({ place, onPick }) {
           {place.visits ? ` · đã ghi ${place.visits} lần` : ""}
         </p>
         {place.address ? <p className="place-address">{place.address}</p> : null}
+        {place.dishes ? <p className="place-dishes">🍽️ {place.dishes}</p> : null}
+        {place.tiktok_url ? (
+          <p className="place-dishes">
+            <a className="place-link" href={place.tiktok_url} target="_blank" rel="noopener noreferrer">
+              ▶ Video TikTok đã lưu
+            </a>
+          </p>
+        ) : null}
       </div>
       <div className="place-side">
         {place.spend_per_person == null ? (
@@ -180,6 +189,21 @@ function Explore({ coords, refresh, onPick }) {
         </div>
         <BandCards bands={bands} />
       </section>
+
+      {/* Lưu quán chưa ghé: tạo kho địa điểm trước khi tiêu tiền, để tab này có
+          dữ liệu và lần quét QR sau tự khớp được quán. */}
+      <details className="card save-place-details">
+        <summary>
+          <span className="card-head-inline">
+            <h2>Lưu quán</h2>
+            <span className="card-note">quán sắp ghé — chưa có mức chi</span>
+          </span>
+        </summary>
+        <SavePlaceForm
+          coords={coords}
+          onSaved={() => setRefresh((value) => value + 1)}
+        />
+      </details>
 
       <section className="card">
         <div className="card-head">

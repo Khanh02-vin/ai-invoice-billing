@@ -6,7 +6,7 @@
 import { Capacitor } from "@capacitor/core";
 import { AppLauncher } from "@capacitor/app-launcher";
 import { App as CapApp } from "@capacitor/app";
-import { bankApp } from "../banks";
+import { bankApp } from "../banks.js";
 
 export function isNative() {
   return Capacitor.isNativePlatform();

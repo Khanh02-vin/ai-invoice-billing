@@ -3,10 +3,11 @@
 // Port của src/routers/spends.py (draft→confirm, ghim địa điểm) và src/routers/
 // discover.py (band + chấm điểm), bỏ phần auth/HTTP.
 
-import * as db from "../store/localDb";
-import { normalizeName } from "./geo";
-import { bandContains, bandFrom, score, DEFAULT_RADIUS_KM } from "./discovery";
-import { haversineKm } from "./geo";
+import * as db from "../store/localDb.js";
+import { normalizeName } from "./geo.js";
+import { categoryFromText } from "./category.js";
+import { bandContains, bandFrom, score, DEFAULT_RADIUS_KM } from "./discovery.js";
+import { haversineKm } from "./geo.js";
 
 /** Dựng payload spend cho UI — cùng hình dạng với response cũ. */
 export function spendPayload(spend, place) {
@@ -20,6 +21,8 @@ export function spendPayload(spend, place) {
     address: place?.address || "",
     lat: place?.lat ?? null,
     lon: place?.lon ?? null,
+    dishes: place?.dishes || "",
+    tiktok_url: place?.tiktok_url || "",
     amount,
     party_size: party,
     spend_per_person: Math.round(amount / party),
@@ -40,7 +43,15 @@ export async function listSpendPayloads() {
  * Tìm hoặc tạo địa điểm: cùng tên đã chuẩn hoá trong 50 m → dùng lại;
  * không có thì tạo mới. Bản port của `SpendDraftConfirm` + `find_match`.
  */
-export async function resolvePlace({ placeName, category = "other", address = "", lat = null, lon = null }) {
+export async function resolvePlace({
+  placeName,
+  category = "other",
+  address = "",
+  lat = null,
+  lon = null,
+  dishes = "",
+  tiktokUrl = "",
+}) {
   const name = (placeName || "").trim() || "Địa điểm chưa rõ";
   const normalized = normalizeName(name);
   const existing = await db.findPlaceMatch(normalized, lat, lon);
@@ -49,13 +60,33 @@ export async function resolvePlace({ placeName, category = "other", address = ""
     id: db.newId(),
     name,
     normalized_name: normalized,
-    category: category || "other",
+    // Đoán loại từ tên quán + món gợi ý khi người dùng không chỉ định rõ.
+    category: category && category !== "other" ? category : categoryFromText(name, dishes),
     address: address || "",
     lat,
     lon,
+    dishes: (dishes || "").trim(),
+    tiktok_url: (tiktokUrl || "").trim(),
     created_at: Date.now(),
   };
   await db.putPlace(place);
+  return place;
+}
+
+/**
+ * Lưu một quán chưa ghé (chưa có lần chi nào). Dùng khi lướt thấy quán hay,
+ * hoặc khi ghim trên bản đồ. Quán nằm ở nhóm "chưa rõ giá" cho tới lần chi đầu.
+ */
+export async function savePlace({ name, category, address, lat, lon, dishes, tiktokUrl }) {
+  const place = await resolvePlace({
+    placeName: name,
+    category,
+    address,
+    lat,
+    lon,
+    dishes,
+    tiktokUrl,
+  });
   return place;
 }
 
@@ -90,16 +121,37 @@ export async function attachReceipt(spendId, blob) {
  * Chốt một phiên chờ thành chi tiêu: ghim địa điểm + tạo spend + xoá phiên.
  * Bản port của POST /spends/drafts/{id}/confirm.
  */
-export async function confirmPending(pendingId, { category = "other", placeName, note } = {}) {
+export async function confirmPending(
+  pendingId,
+  { category = "other", placeName, note, placeId, dishes = "", tiktokUrl = "" } = {},
+) {
   const pending = await db.getPending(pendingId);
   if (!pending) return null;
-  const name = placeName || pending.merchant_name || "Địa điểm chưa rõ";
-  const place = await resolvePlace({
-    placeName: name,
-    category,
-    lat: pending.lat,
-    lon: pending.lon,
-  });
+
+  // Người dùng đã chạm chọn một quán có sẵn trong 50 m → ghim vào đúng quán đó
+  // thay vì tạo mới theo tên chủ tài khoản trên QR.
+  let place = placeId ? (await db.listPlaces()).find((p) => p.id === placeId) : null;
+
+  if (place) {
+    // Bổ sung thông tin còn thiếu nhưng không ghi đè dữ liệu đã có.
+    let dirty = false;
+    if (!place.dishes && dishes) { place.dishes = dishes.trim(); dirty = true; }
+    if (!place.tiktok_url && tiktokUrl) { place.tiktok_url = tiktokUrl.trim(); dirty = true; }
+    if ((!place.category || place.category === "other") && category !== "other") {
+      place.category = category; dirty = true;
+    }
+    if (dirty) await db.putPlace(place);
+  } else {
+    const name = placeName || pending.merchant_name || "Địa điểm chưa rõ";
+    place = await resolvePlace({
+      placeName: name,
+      category,
+      lat: pending.lat,
+      lon: pending.lon,
+      dishes,
+      tiktokUrl,
+    });
+  }
   const spend = {
     id: db.newId(),
     place_id: place.id,
@@ -113,6 +165,57 @@ export async function confirmPending(pendingId, { category = "other", placeName,
   await db.putSpend(spend);
   await db.deletePending(pendingId);
   return spendPayload(spend, place);
+}
+
+/**
+ * Tìm quán gần toạ độ vừa quét.
+ *
+ * QR cá nhân ở quán nhỏ chỉ ghi tên chủ tài khoản ("NGUYEN VAN A"), nên không
+ * thể dùng tên từ QR để nhận ra quán. Toạ độ lúc quét mới là tín hiệu đáng tin.
+ *
+ * GPS trong nhà/quán ở VN lệch 15–40 m, và quán hay sát vách trong cùng hẻm —
+ * nên KHÔNG tự chọn quán gần nhất. Trả về vài ứng viên để người dùng chạm chọn.
+ *
+ * @param {number} lat
+ * @param {number} lon
+ * @param {{radiusM?: number, limit?: number}} [opts]
+ * @returns {Promise<Array<{id, name, category, address, lat, lon, dishes, tiktok_url, distance_m, spend_per_person, visits}>>}
+ */
+export async function nearbyPlaces(lat, lon, { radiusM = 50, limit = 3 } = {}) {
+  if (lat == null || lon == null) return [];
+  const [places, spends] = await Promise.all([db.listPlaces(), db.listSpends()]);
+
+  const stats = new Map();
+  for (const spend of spends) {
+    const row = stats.get(spend.place_id) || { total: 0, count: 0 };
+    row.total += spend.amount / Math.max(spend.party_size || 1, 1);
+    row.count += 1;
+    stats.set(spend.place_id, row);
+  }
+
+  const radiusKm = radiusM / 1000;
+  const rows = [];
+  for (const place of places) {
+    if (place.lat == null || place.lon == null) continue;
+    const km = haversineKm(lat, lon, place.lat, place.lon);
+    if (km > radiusKm) continue;
+    const row = stats.get(place.id);
+    rows.push({
+      id: place.id,
+      name: place.name,
+      category: place.category || "other",
+      address: place.address || "",
+      lat: place.lat,
+      lon: place.lon,
+      dishes: place.dishes || "",
+      tiktok_url: place.tiktok_url || "",
+      distance_m: Math.round(km * 1000),
+      spend_per_person: row?.count ? Math.round(row.total / row.count) : null,
+      visits: row?.count || 0,
+    });
+  }
+  rows.sort((a, b) => a.distance_m - b.distance_m);
+  return rows.slice(0, limit);
 }
 
 /** Band mức chi mỗi người theo loại (thay GET /discover/bands). */
@@ -178,6 +281,8 @@ export async function discoverPlaces({ lat, lon, radiusKm = DEFAULT_RADIUS_KM, c
       address: place.address || "",
       lat: place.lat ?? null,
       lon: place.lon ?? null,
+      dishes: place.dishes || "",
+      tiktok_url: place.tiktok_url || "",
       spend_per_person: spendPerPerson,
       visits: stats?.count || 0,
       distance_km: distanceKm,
