@@ -9,7 +9,6 @@ import { cancelReminder, scheduleReminder } from "./lib/notify";
 import { copyForTransfer, openBankApp, onReturnToApp } from "./lib/bankLaunch";
 import { attachReceipt, confirmPending } from "./lib/repo";
 import * as db from "./store/localDb";
-import PlacePicker from "./components/PlacePicker";
 
 function getPosition() {
   return new Promise((resolve) => {
@@ -159,8 +158,6 @@ export default function ScanView({ onUse, coords, onChanged }) {
   const [draftBusy, setDraftBusy] = useState(false);
   const [draftMsg, setDraftMsg] = useState("");
   const [returnDraft, setReturnDraft] = useState(null);
-  const [pickedPlace, setPickedPlace] = useState(null);
-  const [manualPlaceName, setManualPlaceName] = useState("");
   const [popupBusy, setPopupBusy] = useState(false);
 
   const loadDrafts = useCallback(() => {
@@ -367,11 +364,7 @@ export default function ScanView({ onUse, coords, onChanged }) {
     setDraftMsg("");
     try {
       await cancelReminder();
-      await confirmPending(d.id, {
-        category: pickedPlace?.category || "other",
-        placeId: pickedPlace?.id,
-        placeName: pickedPlace?.name || manualPlaceName.trim() || d.merchant_name || undefined,
-      });
+      await confirmPending(d.id, {});
       setDraftMsg("Đã ghi chi tiêu và ghim địa điểm.");
       setReturnDraft(null);
       loadDrafts();
@@ -437,11 +430,10 @@ export default function ScanView({ onUse, coords, onChanged }) {
     try {
       const evidence = photoDataUrl || (await makeAutoReceipt(d));
       await cancelReminder();
-      const spend = await confirmPending(d.id, {
-        category: pickedPlace?.category || "other",
-        placeId: pickedPlace?.id,
-        placeName: pickedPlace?.name || manualPlaceName.trim() || d.merchant_name || undefined,
-      });
+      // Ghi trước, định danh sau: không truyền tên nào → tạo quán chưa định danh.
+      // Tên trên QR ở quán nhỏ là tên chủ tài khoản ("NGUYEN VAN A"), không phải
+      // tên quán, nên không được dùng làm tên.
+      const spend = await confirmPending(d.id, {});
       if (spend?.id) await attachReceipt(spend.id, dataUrlToBlob(evidence));
       setDraftMsg(
         photoDataUrl
@@ -573,22 +565,9 @@ export default function ScanView({ onUse, coords, onChanged }) {
               {returnDraft.account ? ` · tới ${returnDraft.account}` : ""}
             </p>
             <p className="pay-line">
-              Bấm nút bên dưới để chụp ảnh giao dịch — ảnh, số tiền và vị trí lúc quét
-              được lưu ngay trong app.
+              Bấm để lưu giao dịch. Tên quán để sau — mở tab Lịch sử lúc rảnh, app
+              sẽ gợi ý để bạn đặt tên.
             </p>
-            <PlacePicker
-              lat={returnDraft.lat}
-              lon={returnDraft.lon}
-              selectedId={pickedPlace?.id || ""}
-              onSelect={(place) => {
-                setPickedPlace(place);
-                if (place) setManualPlaceName("");
-              }}
-              onNameChange={(value) => {
-                setPickedPlace(null);
-                setManualPlaceName(value);
-              }}
-            />
             <label className="btn-primary btn-block" aria-busy={popupBusy}>
               {popupBusy ? "Đang lưu…" : "📷 Chụp / chọn ảnh biên lai"}
               <input
@@ -625,8 +604,6 @@ export default function ScanView({ onUse, coords, onChanged }) {
               onClick={() => {
                 cancelReminder();
                 setReturnDraft(null);
-                setPickedPlace(null);
-                setManualPlaceName("");
               }}
               disabled={popupBusy}
             >

@@ -16,7 +16,8 @@ export function spendPayload(spend, place) {
   return {
     id: spend.id,
     place_id: spend.place_id,
-    place_name: place?.name || "Địa điểm chưa rõ",
+    place_name: place?.name || "",
+    place_status: place?.status || "verified",
     category: place?.category || "other",
     address: place?.address || "",
     lat: place?.lat ?? null,
@@ -42,6 +43,9 @@ export async function listSpendPayloads() {
 /**
  * Tìm hoặc tạo địa điểm: cùng tên đã chuẩn hoá trong 50 m → dùng lại;
  * không có thì tạo mới. Bản port của `SpendDraftConfirm` + `find_match`.
+ *
+ * `status: "verified"` khi có tên thật; "unidentified" khi mới chỉ có toạ độ
+ * (xem createUnidentifiedPlace).
  */
 export async function resolvePlace({
   placeName,
@@ -60,6 +64,7 @@ export async function resolvePlace({
     id: db.newId(),
     name,
     normalized_name: normalized,
+    status: "verified",
     // Đoán loại từ tên quán + món gợi ý khi người dùng không chỉ định rõ.
     category: category && category !== "other" ? category : categoryFromText(name, dishes),
     address: address || "",
@@ -69,6 +74,76 @@ export async function resolvePlace({
     tiktok_url: (tiktokUrl || "").trim(),
     created_at: Date.now(),
   };
+  await db.putPlace(place);
+  return place;
+}
+
+/**
+ * Tạo địa điểm CHƯA ĐỊNH DANH — chỉ có toạ độ lúc quét.
+ *
+ * Mô hình "ghi trước, định danh sau": lúc trả tiền không bắt người dùng đặt tên.
+ * Quán này bị loại khỏi thống kê p25–p75 cho tới khi được đặt tên (xem
+ * identifyPlace), để không làm sai lệch khoảng chi bằng dữ liệu vô nghĩa.
+ */
+export async function createUnidentifiedPlace({ lat, lon, rawQrName = "" }) {
+  const place = {
+    id: db.newId(),
+    name: "",
+    normalized_name: "",
+    status: "unidentified",
+    // Không đoán loại khi chưa biết quán — "other" sẽ làm bẩn band.
+    category: "other",
+    address: "",
+    lat: lat ?? null,
+    lon: lon ?? null,
+    dishes: "",
+    tiktok_url: "",
+    raw_qr_name: (rawQrName || "").trim(),
+    created_at: Date.now(),
+  };
+  await db.putPlace(place);
+  return place;
+}
+
+/**
+ * Đặt tên cho quán chưa định danh → chuyển sang verified.
+ * Giữ nguyên id nên mọi spend đã trỏ tới quán này tự động có tên.
+ */
+export async function identifyPlace(placeId, { name, category, address, dishes, tiktokUrl, lat, lon }) {
+  const places = await db.listPlaces();
+  const place = places.find((p) => p.id === placeId);
+  if (!place) return null;
+
+  const trimmed = (name || "").trim();
+  if (!trimmed) throw new Error("Nhập tên quán.");
+
+  const nextLat = lat ?? place.lat ?? null;
+  const nextLon = lon ?? place.lon ?? null;
+
+  // Trùng tên + gần → gộp: trỏ spend sang quán đã có rồi xoá bản chưa định danh.
+  const duplicate = await db.findPlaceMatch(normalizeName(trimmed), nextLat, nextLon);
+  if (duplicate && duplicate.id !== place.id) {
+    const spends = await db.listSpends();
+    for (const spend of spends) {
+      if (spend.place_id === place.id) {
+        spend.place_id = duplicate.id;
+        await db.putSpend(spend);
+      }
+    }
+    await db.deletePlace(place.id);
+    return duplicate;
+  }
+
+  place.name = trimmed;
+  place.normalized_name = normalizeName(trimmed);
+  place.status = "verified";
+  place.category =
+    category && category !== "other" ? category : categoryFromText(trimmed, dishes);
+  if (address) place.address = address;
+  if (dishes) place.dishes = dishes.trim();
+  if (tiktokUrl) place.tiktok_url = tiktokUrl.trim();
+  place.lat = nextLat;
+  place.lon = nextLon;
   await db.putPlace(place);
   return place;
 }
@@ -141,15 +216,23 @@ export async function confirmPending(
       place.category = category; dirty = true;
     }
     if (dirty) await db.putPlace(place);
-  } else {
-    const name = placeName || pending.merchant_name || "Địa điểm chưa rõ";
+  } else if (placeName && placeName.trim()) {
     place = await resolvePlace({
-      placeName: name,
+      placeName,
       category,
       lat: pending.lat,
       lon: pending.lon,
       dishes,
       tiktokUrl,
+    });
+  } else {
+    // Không ai đặt tên → tạo quán CHƯA ĐỊNH DANH.
+    // KHÔNG dùng pending.merchant_name làm tên: ở quán nhỏ đó là tên chủ tài
+    // khoản ("NGUYEN VAN A"), ghi vào sẽ lặng lẽ làm sai dữ liệu.
+    place = await createUnidentifiedPlace({
+      lat: pending.lat,
+      lon: pending.lon,
+      rawQrName: pending.merchant_name || "",
     });
   }
   const spend = {
@@ -159,6 +242,10 @@ export async function confirmPending(
     party_size: Math.max(1, Math.round(Number(pending.party_size) || 1)),
     note: (note ?? pending.note ?? "").slice(0, 200),
     occurred_at: Date.now(),
+    // Toạ độ gốc của lần quét — giữ để gom cụm quán về sau.
+    scan_lat: pending.lat ?? null,
+    scan_lon: pending.lon ?? null,
+    raw_qr_name: (pending.merchant_name || "").slice(0, 120),
     receipt_blob: null,
     created_at: Date.now(),
   };
@@ -223,6 +310,9 @@ export async function computeBands() {
   const rows = await listSpendPayloads();
   const byCategory = {};
   for (const row of rows) {
+    // Quán chưa định danh chưa có loại thật — đưa vào sẽ làm bẩn band p25–p75.
+    if (row.place_status === "unidentified") continue;
+    if (!row.spend_per_person) continue;
     (byCategory[row.category] ||= []).push(row.spend_per_person);
   }
   const out = {};
@@ -253,6 +343,8 @@ export async function discoverPlaces({ lat, lon, radiusKm = DEFAULT_RADIUS_KM, c
   const needle = normalizeName(q || "");
   const scored = [];
   for (const place of places) {
+    // Quán chưa định danh không có tên/loại thật → không gợi ý.
+    if (place.status === "unidentified") continue;
     if (category && place.category !== category) continue;
     if (needle && !String(place.normalized_name || "").includes(needle)) continue;
 

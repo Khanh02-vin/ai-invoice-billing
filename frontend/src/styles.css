@@ -730,3 +730,27 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .gps-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .gps-note { font-size: var(--fs-xs); color: var(--text-dim); }
+
+/* ---------- ghi trước, định danh sau ---------- */
+
+.place-unidentified {
+  color: var(--text-dim);
+  font-style: italic;
+  font-weight: 500;
+}
+
+.identify-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+}
+.identify-form label { display: flex; flex-direction: column; gap: 4px; }
+
+.identify-receipt {
+  max-height: 240px;
+  overflow: auto;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+}
+.identify-receipt img { display: block; width: 100%; height: auto; }

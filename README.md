@@ -40,6 +40,35 @@ Trọng số là giả thuyết ban đầu, **chưa được hiệu chỉnh bằ
 
 Không có AI/LLM trong luồng này. Chỉ lọc, xếp hạng và thống kê.
 
+## Ghi trước, định danh sau
+
+Lúc trả tiền bạn đang vội — app **không bắt đặt tên quán**. Chỉ lưu bằng chứng thô:
+
+```
+Quét QR → chuyển khoản → chụp/xác nhận ảnh
+   ↓
+spends: amount, party_size, occurred_at, receipt_blob, scan_lat, scan_lon, raw_qr_name
+places:  status="unidentified", lat/lon từ scanPos, raw_qr_name
+   ↓  (quán chưa định danh KHÔNG vào thống kê p25–p75)
+Mở Lịch sử lúc rảnh → bấm "🔍 Truy tìm quán"
+   ↓
+App ghép 3 manh mối có sẵn trên máy:
+   • toạ độ đã lưu → địa chỉ chữ (Nominatim)
+   • ảnh biên lai → BẠN tự nhìn (app không có OCR)
+   • raw_qr_name → tên người nhận trên QR
+   ↓
+Bạn chạm xác nhận → status="verified" + tự gắn category từ món
+   ↓
+Lần sau đến quán đó: tự khớp trong 50m, không phải tìm lại
+```
+
+**Vì sao không dùng `raw_qr_name` làm tên quán:** ở quán nhỏ, tên người nhận trên QR
+là tên chủ tài khoản (`NGUYEN VAN A`), không phải tên quán. Ghi vào sẽ lặng lẽ làm sai
+dữ liệu. Nó được giữ lại chỉ để làm manh mối khi bạn truy tìm.
+
+Nếu đặt tên trùng với quán đã có trong 50m, hai bản ghi **tự gộp** và mọi khoản chi cũ
+được trỏ sang quán đã có.
+
 ## Đưa quán từ TikTok/Facebook vào app
 
 TikTok và Facebook **không có API tra cứu địa điểm** (Facebook đóng `search?type=place`

@@ -3,6 +3,7 @@ import { compressImage, dataUrlToBlob, fmtVnd, SPEND_LABEL } from "./api";
 import { CATEGORY_LABELS, categoryLabel, openTiktok, tiktokSearchUrl } from "./labels";
 import { normalizeName } from "./lib/geo";
 import { attachReceipt, createSpend, listSpendPayloads } from "./lib/repo";
+import PlaceIdentify from "./components/PlaceIdentify";
 import * as db from "./store/localDb";
 
 const EMPTY_FORM = {
@@ -59,6 +60,8 @@ export default function History({ coords, draft, onScan, onChanged }) {
   const [photoTarget, setPhotoTarget] = useState("");
   const [photoBusy, setPhotoBusy] = useState(false);
   const [viewReceipt, setViewReceipt] = useState("");
+  const [identifyTarget, setIdentifyTarget] = useState(null);
+  const [identifyReceipt, setIdentifyReceipt] = useState("");
   const photoInputRef = useRef(null);
 
   function reload() {
@@ -211,6 +214,21 @@ export default function History({ coords, draft, onScan, onChanged }) {
     }
   }
 
+  /** Mở form đặt tên cho giao dịch chưa định danh. */
+  async function startIdentify(spend) {
+    setError("");
+    setIdentifyReceipt("");
+    setIdentifyTarget(spend);
+    try {
+      const row = await db.getSpend(spend.id);
+      if (row?.receipt_blob) {
+        setIdentifyReceipt(URL.createObjectURL(row.receipt_blob));
+      }
+    } catch {
+      /* ảnh biên lai là tuỳ chọn — thiếu vẫn đặt tên được */
+    }
+  }
+
   async function remove(spend) {
     if (!window.confirm(`Xoá lần chi ${fmtVnd(spend.amount)} tại ${spend.place_name}?`)) return;
     setError("");
@@ -356,6 +374,8 @@ export default function History({ coords, draft, onScan, onChanged }) {
                       >
                         {spend.place_name}
                       </a>
+                    ) : spend.place_status === "unidentified" ? (
+                      <span className="place-unidentified">Quán chưa định danh</span>
                     ) : (
                       "Địa điểm đã xoá"
                     )}
@@ -377,6 +397,15 @@ export default function History({ coords, draft, onScan, onChanged }) {
                     <br />
                     {fmtVnd(spend.amount)} ÷ {spend.party_size} người
                   </p>
+                  {spend.place_status === "unidentified" ? (
+                    <button
+                      type="button"
+                      className="btn-primary btn-small"
+                      onClick={() => startIdentify(spend)}
+                    >
+                      🔍 Truy tìm quán
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className="btn-ghost btn-small"
@@ -422,6 +451,40 @@ export default function History({ coords, draft, onScan, onChanged }) {
             <button type="button" className="btn-ghost" onClick={() => { URL.revokeObjectURL(viewReceipt); setViewReceipt(""); }}>
               Đóng
             </button>
+          </div>
+        </div>
+      ) : null}
+
+      {identifyTarget ? (
+        <div
+          className="modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Truy tìm quán cho giao dịch"
+        >
+          <div className="modal-card">
+            <PlaceIdentify
+              place={{
+                id: identifyTarget.place_id,
+                lat: identifyTarget.lat,
+                lon: identifyTarget.lon,
+                raw_qr_name: identifyTarget.raw_qr_name || "",
+              }}
+              receiptUrl={identifyReceipt}
+              onDone={() => {
+                if (identifyReceipt) URL.revokeObjectURL(identifyReceipt);
+                setIdentifyReceipt("");
+                setIdentifyTarget(null);
+                setMessage("Đã đặt tên quán. Giao dịch này giờ có tên và loại.");
+                reload();
+                if (onChanged) onChanged();
+              }}
+              onCancel={() => {
+                if (identifyReceipt) URL.revokeObjectURL(identifyReceipt);
+                setIdentifyReceipt("");
+                setIdentifyTarget(null);
+              }}
+            />
           </div>
         </div>
       ) : null}

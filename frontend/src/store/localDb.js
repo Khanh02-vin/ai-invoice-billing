@@ -76,6 +76,10 @@ export function putPlace(place) {
   return tx("places", "readwrite", (s) => s.put(place));
 }
 
+export function deletePlace(id) {
+  return tx("places", "readwrite", (s) => s.delete(id));
+}
+
 export function listPlaces() {
   return tx("places", "readonly", (s) => s.getAll()).then((rows) => rows || []);
 }
@@ -83,10 +87,15 @@ export function listPlaces() {
 /**
  * Tìm địa điểm trùng: cùng tên đã chuẩn hoá và nằm trong 50 m.
  * Không có toạ độ thì chỉ so tên.
+ *
+ * Bỏ qua quán "unidentified" (chưa có tên) — chúng không thể trùng tên được, và
+ * nếu tính vào thì một lần quét chưa đặt tên sẽ "nuốt" lần đặt tên sau.
  */
 export function findPlaceMatch(normalizedName, lat, lon) {
   return listPlaces().then((places) => {
-    const sameName = places.filter((p) => p.normalized_name === normalizedName);
+    const sameName = places.filter(
+      (p) => p.status !== "unidentified" && p.normalized_name === normalizedName,
+    );
     if (!sameName.length) return null;
     if (lat == null || lon == null) return sameName[0];
     const withDistance = sameName.map((p) => ({
