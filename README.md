@@ -97,6 +97,22 @@ geocode địa chỉ chữ.
 
 Vì vậy kết quả **luôn là gợi ý để chạm chọn**, app không tự lưu theo kết quả đầu tiên.
 
+## Tìm theo món & gợi ý tương tự
+
+Ô tìm kiếm ở tab Khám phá khớp **cả tên quán lẫn tên món**:
+
+- Khớp qua **tên món** → không lọc bán kính (gõ "bún bò" lúc ở nhà vẫn thấy quán ở xa)
+- Khớp qua **tên quán** → vẫn lọc trong 3 km
+- Không có trong dữ liệu → hiện nút **"Tìm trên TikTok"** với từ khoá đó
+
+Nút **"Quán tương tự"** trên mỗi quán đã có mức chi, tiêu chí:
+
+```
+cùng loại quán  +  mức chi chênh ≤ 30%  +  trong 3 km  +  khác chính nó
+```
+
+Quán chưa có mức chi không tham gia — không có cơ sở để nói "tương tự".
+
 ## Nhắc chụp biên lai
 
 App ngân hàng **không thể** gọi sang app khác khi chuyển khoản xong — cả iOS lẫn Android

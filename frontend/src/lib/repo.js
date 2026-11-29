@@ -358,12 +358,24 @@ export async function discoverPlaces({ lat, lon, radiusKm = DEFAULT_RADIUS_KM, c
   }
 
   const needle = normalizeName(q || "");
+  // Khớp qua TÊN MÓN thì không lọc bán kính: gõ "bún bò" lúc ở nhà vẫn muốn thấy
+  // quán bún bò đã lưu ở xa. Khớp qua tên quán thì vẫn lọc bán kính.
+  let searchingDish = false;
+
   const scored = [];
   for (const place of places) {
     // Quán chưa định danh không có tên/loại thật → không gợi ý.
     if (place.status === "unidentified") continue;
     if (category && place.category !== category) continue;
-    if (needle && !String(place.normalized_name || "").includes(needle)) continue;
+
+    let matchedOn = null;
+    if (needle) {
+      const inName = String(place.normalized_name || "").includes(needle);
+      const inDishes = String(normalizeName(place.dishes || "")).includes(needle);
+      if (!inName && !inDishes) continue;
+      matchedOn = inName ? "name" : "dishes";
+      if (matchedOn === "dishes") searchingDish = true;
+    }
 
     const stats = perPlace.get(place.id);
     const spendPerPerson = stats?.count ? Math.round(stats.total / stats.count) : null;
@@ -372,7 +384,8 @@ export async function discoverPlaces({ lat, lon, radiusKm = DEFAULT_RADIUS_KM, c
         ? haversineKm(lat, lon, place.lat, place.lon)
         : null;
 
-    if (distanceKm != null && distanceKm > radiusKm) continue;
+    // Kết quả khớp qua món được giữ dù ở xa; khớp qua tên quán vẫn lọc bán kính.
+    if (distanceKm != null && distanceKm > radiusKm && matchedOn !== "dishes") continue;
 
     const { total } = score({
       spendPerPerson,
@@ -392,6 +405,7 @@ export async function discoverPlaces({ lat, lon, radiusKm = DEFAULT_RADIUS_KM, c
       lon: place.lon ?? null,
       dishes: place.dishes || "",
       tiktok_url: place.tiktok_url || "",
+      matched_on: matchedOn,
       spend_per_person: spendPerPerson,
       visits: stats?.count || 0,
       distance_km: distanceKm,
@@ -403,7 +417,12 @@ export async function discoverPlaces({ lat, lon, radiusKm = DEFAULT_RADIUS_KM, c
   scored.sort((a, b) => b.score - a.score);
   const priced = scored.filter((p) => p.spend_per_person != null);
   const unpriced = scored.filter((p) => p.spend_per_person == null);
-  return { priced: priced.slice(0, limit), unpriced: unpriced.slice(0, limit), bands };
+  return {
+    priced: priced.slice(0, limit),
+    unpriced: unpriced.slice(0, limit),
+    bands,
+    searching_dish: searchingDish,
+  };
 }
 
 /**
@@ -441,6 +460,87 @@ export async function geocodeAddress(text, limit = 3) {
   } catch {
     return [];
   }
+}
+
+/**
+ * Quán/món tương tự một quán đã biết.
+ *
+ * Tiêu chí (không cần AI, chỉ dùng thống kê sẵn có):
+ *   - cùng loại quán (cafe / restaurant / drink…)
+ *   - mức chi chênh lệch ≤ 30%
+ *   - trong bán kính (mặc định 3 km)
+ *   - khác chính nó
+ *
+ * Quán chưa có mức chi không tham gia: không có cơ sở để nói "tương tự".
+ *
+ * @param {string} placeId
+ * @param {{lat?: number, lon?: number, radiusKm?: number, limit?: number}} [opts]
+ */
+export async function similarPlaces(placeId, { lat, lon, radiusKm = DEFAULT_RADIUS_KM, limit = 5 } = {}) {
+  const [spends, places] = await Promise.all([db.listSpends(), db.listPlaces()]);
+  const target = places.find((p) => p.id === placeId);
+  if (!target || target.status === "unidentified") return [];
+
+  const perPlace = new Map();
+  for (const spend of spends) {
+    const row = perPlace.get(spend.place_id) || { total: 0, count: 0 };
+    row.total += spend.amount / Math.max(spend.party_size || 1, 1);
+    row.count += 1;
+    perPlace.set(spend.place_id, row);
+  }
+
+  const targetStats = perPlace.get(placeId);
+  const targetPrice = targetStats?.count ? Math.round(targetStats.total / targetStats.count) : null;
+  // Chưa có lần chi nào thì không có cơ sở nói "tương tự" — trả rỗng luôn.
+  if (targetPrice == null) return [];
+  const originLat = lat ?? target.lat;
+  const originLon = lon ?? target.lon;
+
+  const rows = [];
+  for (const place of places) {
+    if (place.id === placeId) continue;
+    if (place.status === "unidentified") continue;
+    if (place.category !== target.category) continue;
+
+    const stats = perPlace.get(place.id);
+    if (!stats?.count) continue; // chưa có mức chi → không có cơ sở so sánh
+    const price = Math.round(stats.total / stats.count);
+
+    // Chênh lệch ≤ 30% so với quán đang xem.
+    if (targetPrice != null) {
+      const gap = Math.abs(price - targetPrice) / Math.max(targetPrice, 1);
+      if (gap > 0.3) continue;
+    }
+
+    const distanceKm =
+      originLat != null && originLon != null && place.lat != null && place.lon != null
+        ? haversineKm(originLat, originLon, place.lat, place.lon)
+        : null;
+    if (distanceKm != null && distanceKm > radiusKm) continue;
+
+    rows.push({
+      id: place.id,
+      name: place.name,
+      category: place.category,
+      address: place.address || "",
+      lat: place.lat ?? null,
+      lon: place.lon ?? null,
+      dishes: place.dishes || "",
+      tiktok_url: place.tiktok_url || "",
+      spend_per_person: price,
+      visits: stats.count,
+      distance_km: distanceKm,
+    });
+  }
+
+  // Gần trước; cùng giá thì quán ghé nhiều hơn lên trên.
+  rows.sort((a, b) => {
+    const da = a.distance_km ?? Infinity;
+    const db_ = b.distance_km ?? Infinity;
+    if (Math.abs(da - db_) > 0.1) return da - db_;
+    return b.visits - a.visits;
+  });
+  return rows.slice(0, limit);
 }
 
 /**

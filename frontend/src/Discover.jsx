@@ -7,7 +7,7 @@ import ScanView from "./ScanView";
 import { fmtVnd, SPEND_LABEL } from "./api";
 import { CATEGORY_LABELS, categoryLabel, distanceText, openTiktok, tiktokSearchUrl } from "./labels";
 import { cancelReminder, onReminderTap } from "./lib/notify";
-import { computeBands, discoverPlaces } from "./lib/repo";
+import { computeBands, discoverPlaces, similarPlaces } from "./lib/repo";
 
 // Fallback khi chưa có quyền vị trí: trung tâm TP.HCM.
 const DEFAULT_COORDS = { lat: 10.7769, lon: 106.7009, exact: false };
@@ -70,7 +70,7 @@ function PlaceName({ name }) {
   );
 }
 
-function PlaceCard({ place, onPick }) {
+function PlaceCard({ place, onPick, onSimilar }) {
   return (
     <li className="place-card">
       <div className="place-main">
@@ -88,6 +88,20 @@ function PlaceCard({ place, onPick }) {
               ▶ Video TikTok đã lưu
             </a>
           </p>
+        ) : (
+          <p className="place-dishes">
+            <a
+              className="place-link"
+              href={tiktokSearchUrl(place.dishes || place.name)}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              ▶ Tìm trên TikTok
+            </a>
+          </p>
+        )}
+        {place.matched_on === "dishes" ? (
+          <p className="place-dishes">✓ khớp tên món</p>
         ) : null}
       </div>
       <div className="place-side">
@@ -105,6 +119,15 @@ function PlaceCard({ place, onPick }) {
         <button type="button" className="btn-ghost btn-small" onClick={() => onPick(place)}>
           Ghi chi tiêu
         </button>
+        {onSimilar && place.spend_per_person != null ? (
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => onSimilar(place)}
+          >
+            Quán tương tự
+          </button>
+        ) : null}
       </div>
     </li>
   );
@@ -119,6 +142,9 @@ function Explore({ coords, refresh, onPick }) {
   const [error, setError] = useState("");
   const [osm, setOsm] = useState(null);
   const [osmBusy, setOsmBusy] = useState(false);
+  const [similarBase, setSimilarBase] = useState(null);
+  const [similar, setSimilar] = useState(null);
+  const [similarBusy, setSimilarBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -147,6 +173,27 @@ function Explore({ coords, refresh, onPick }) {
     }, 250);
     return () => { active = false; clearTimeout(timer); };
   }, [query, category, coords, refresh]);
+
+  async function showSimilar(place) {
+    setSimilarBase(place);
+    setSimilar(null);
+    setSimilarBusy(true);
+    try {
+      // Cùng loại + mức chi chênh ≤30% + trong 3km (xem lib/repo.js).
+      const rows = await similarPlaces(place.id, {
+        lat: coords.lat,
+        lon: coords.lon,
+        radiusKm: 3,
+        limit: 5,
+      });
+      setSimilar(rows);
+    } catch (err) {
+      setError(err.message);
+      setSimilar([]);
+    } finally {
+      setSimilarBusy(false);
+    }
+  }
 
   async function loadOsm() {
     setOsmBusy(true);
@@ -217,7 +264,7 @@ function Explore({ coords, refresh, onPick }) {
             <input
               id="discover-search"
               type="search"
-              placeholder="Tìm theo tên quán…"
+              placeholder="Tìm theo tên quán hoặc tên món…"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -239,15 +286,59 @@ function Explore({ coords, refresh, onPick }) {
         {loading && !results.length ? <p className="empty-note">Đang tìm…</p> : null}
 
         {!loading && !results.length && !unpriced.length ? (
-          <p className="empty-note">
-            Chưa có quán nào trong bán kính 3 km. Ghi chi tiêu ở tab “Lịch sử” để tạo dữ liệu.
-          </p>
+          <div className="empty-note">
+            <p>
+              {query.trim()
+                ? `Chưa có quán nào khớp “${query.trim()}” trong dữ liệu đã lưu.`
+                : "Chưa có quán nào trong bán kính 3 km. Ghi chi tiêu ở tab “Lịch sử” để tạo dữ liệu."}
+            </p>
+            {query.trim() ? (
+              // Không có trong dữ liệu local → mở TikTok để tìm ở ngoài, rồi
+              // lưu lại bằng form "Lưu quán".
+              <p>
+                <a
+                  className="place-link"
+                  href={tiktokSearchUrl(query.trim())}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  ▶ Tìm “{query.trim()}” trên TikTok
+                </a>
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {similarBase ? (
+          <section className="similar-panel">
+            <div className="card-head">
+              <h2>Quán tương tự “{similarBase.name}”</h2>
+              <button type="button" className="link-button" onClick={() => setSimilarBase(null)}>
+                Đóng
+              </button>
+            </div>
+            <p className="card-note">Cùng loại · mức chi chênh ≤ 30% · trong 3 km</p>
+            {similarBusy ? (
+              <p className="empty-note">Đang tìm…</p>
+            ) : similar?.length ? (
+              <ul className="place-list">
+                {similar.map((place) => (
+                  <PlaceCard key={place.id} place={place} onPick={onPick} />
+                ))}
+              </ul>
+            ) : (
+              <p className="empty-note">
+                Chưa có quán tương tự trong dữ liệu. Càng ghi nhiều lần chi, gợi ý càng
+                chính xác.
+              </p>
+            )}
+          </section>
         ) : null}
 
         {results.length ? (
           <ul className="place-list">
             {results.map((place) => (
-              <PlaceCard key={place.id} place={place} onPick={onPick} />
+              <PlaceCard key={place.id} place={place} onPick={onPick} onSimilar={showSimilar} />
             ))}
           </ul>
         ) : null}
@@ -257,7 +348,7 @@ function Explore({ coords, refresh, onPick }) {
             <summary>Chưa có {SPEND_LABEL} ({unpriced.length})</summary>
             <ul className="place-list">
               {unpriced.map((place) => (
-                <PlaceCard key={place.id} place={place} onPick={onPick} />
+                <PlaceCard key={place.id} place={place} onPick={onPick} onSimilar={showSimilar} />
               ))}
             </ul>
           </details>
