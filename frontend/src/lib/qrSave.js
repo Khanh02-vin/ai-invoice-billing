@@ -47,24 +47,14 @@ export async function saveQrImage(dataUrl) {
     }
   }
 
-  // iOS: ghi thẳng vào Documents là SAI — đó là sandbox của app, app ngân hàng
-  // không đọc được. Phải đưa qua share sheet để người dùng chọn "Lưu vào Ảnh".
+  // iOS: không có API ghi thẳng vào Thư viện ảnh — share sheet là đường duy nhất.
   if (Capacitor.getPlatform() === "ios") {
-    try {
-      const written = await Filesystem.writeFile({
-        path: fileName(),
-        data: stripDataUrl(dataUrl),
-        directory: Directory.Cache,
-      });
-      await Share.share({
-        title: "Mã VietQR",
-        text: "Lưu vào Ảnh rồi mở app ngân hàng → Quét QR → chọn ảnh từ thư viện.",
-        url: written.uri,
-      });
-      return { saved: true, reason: "share-sheet" };
-    } catch {
-      return { saved: false, reason: "cancelled" };
-    }
+    const out = await shareQrImage(dataUrl, {
+      text: "Lưu vào Ảnh rồi mở app ngân hàng → Quét QR → chọn ảnh từ thư viện.",
+    });
+    return out.shared
+      ? { saved: true, reason: "share-sheet" }
+      : { saved: false, reason: "cancelled" };
   }
 
   // Android: Pictures/QuanhTa hiện ngay trong app Thư viện ảnh.

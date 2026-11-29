@@ -14,7 +14,7 @@ test("iOS không ghi vào Documents — phải qua share sheet để lưu vào �
   // Lấy đoạn nhánh iOS
   const iosBlock = src.split('getPlatform() === "ios"')[1]?.split("Android: Pictures")[0] || "";
   assert.ok(iosBlock.length > 0, "phải có nhánh riêng cho iOS");
-  assert.match(iosBlock, /Share\.share/, "iOS phải mở share sheet");
+  assert.match(iosBlock, /shareQrImage/, "iOS phải đi qua shareQrImage mở share sheet");
   assert.doesNotMatch(
     iosBlock,
     /Directory\.Documents/,
